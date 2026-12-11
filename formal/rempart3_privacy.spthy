@@ -1,0 +1,85 @@
+/*
+ * Rempart2 — identity and clock hiding of M1 (observational equivalence).
+ *
+ *   tamarin-prover --diff --prove formal/rempart3_privacy.spthy            # ANON
+ *   tamarin-prover --diff --prove -D=CLOCK formal/rempart3_privacy.spthy   # CLOCK
+ *   tamarin-prover --diff --prove -D=LINK  formal/rempart3_privacy.spthy   # LINK
+ *
+ * Only M1 (with its MAC1) is modelled: it is the only message carrying a
+ * client-specific value (pid) and the timestamp. M2 and the transport carry
+ * no identity. The server is not modelled: it answers any valid M1 the same
+ * way, whichever client sent it. No key is ever revealed (passive observer
+ * and active network adversary without any PSK).
+ *
+ * Two clients 'alice' and 'bob' are enrolled under one MasterKey; their
+ * ClientIDs are public.
+ *   ANON  : every M1 comes from alice (left) or from bob (right).
+ *           Expected VERIFIED: pid and M1 do not reveal which ClientID sends.
+ *   CLOCK : alice sends with clock value 't early' (left) or 't late' (right),
+ *           both known to the adversary. Expected VERIFIED: ts_enc hides ts.
+ *   LINK  : alice sends reference M1s; the tested M1 comes from alice (left)
+ *           or bob (right). Expected FALSIFIED: pid is fixed, so sessions of
+ *           one client are linkable (docs/REMPART3_HANDSHAKE.md §9, limit 3).
+ *
+ * ts_enc = ts XOR ExpandLabel(ck_s, "m1 ts", h2, 8) is modelled as a one-time
+ * mask: xm(ts, mask) with unxm(xm(x, k), k) = x.
+ */
+
+theory Rempart2_Privacy
+begin
+
+builtins: hashing
+
+functions: ext/2, el/3, mac/2, mac32/2, aead/3, adec/2, pk/1, xm/2, unxm/2
+
+equations: adec(k, aead(k, m, ad)) = m,
+           unxm(xm(x, k), k) = x
+
+rule Setup:
+  let pA = el(ext('rp2 master', ~m), 'client psk', <'srv', 'alice', '1'>)
+      pB = el(ext('rp2 master', ~m), 'client psk', <'srv', 'bob', '1'>)
+  in
+    [ Fr(~m) ] --[ Setup() ]-> [ !Clients(pA, pB) ]
+
+restriction OneSetup:
+  "All #i #j. Setup() @ #i & Setup() @ #j ==> #i = #j"
+
+#ifdef LINK
+rule Send_Reference:
+    [ !Clients(pA, pB), Fr(~idx), Fr(~dk), Fr(~ts) ]
+  -->
+    [ M1(pA, ~idx, ~dk, ~ts) ]
+#endif
+
+#ifdef CLOCK
+rule Send_Tested:
+    [ !Clients(pA, pB), Fr(~idx), Fr(~dk) ]
+  -->
+    [ M1(pA, ~idx, ~dk, diff('t early', 't late')) ]
+#else
+rule Send_Tested:
+    [ !Clients(pA, pB), Fr(~idx), Fr(~dk), Fr(~ts) ]
+  -->
+    [ M1(diff(pA, pB), ~idx, ~dk, ~ts) ]
+#endif
+
+/* Construction of M1 (docs/REMPART3_HANDSHAKE.md §4.1) */
+rule Build_M1:
+  let ck0  = h('Rempart2_NNpsk0_MLKEM1024_ChaChaPoly_SHA384')
+      h0   = h(<ck0, 'Rempart v2'>)
+      cks  = mac(psk, ck0)
+      pid  = el(cks, 'pid', '0')
+      kmi  = el(cks, 'mac1 i', '0')
+      hp   = h(<h0, pid>)
+      h1   = h(<hp, idx>)
+      h2   = h(<h1, pk(dk)>)
+      t    = mac(psk, <'rp2 m1 auth', h2, ts>)
+      ck1  = ext(cks, t)
+      tsen = xm(ts, el(cks, 'm1 ts', h2))
+      h3   = h(<h2, tsen>)
+      tag  = mac32(el(ck1, 'm1 auth', h3), h3)
+      m1   = <'1', idx, pid, pk(dk), tsen, tag>
+  in
+    [ M1(psk, idx, dk, ts) ] --> [ Out(<m1, mac(kmi, m1)>) ]
+
+end

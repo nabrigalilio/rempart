@@ -1,0 +1,32 @@
+# Artefacts de compilation
+build/
+bin/
+
+# leancrypto installé localement (binaires, ~48 Mo) — à recompiler, voir README
+third_party/
+
+# Clés et secrets
+*.key
+*.priv
+*.master
+**/keys/
+*.state
+
+# LaTeX
+*.aux
+*.log
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+
+# Objets
+*.o
+*.a
+
+# Essais locaux (configs avec secrets)
+run/
+
+# Bibliographie locale (conservée sur le PC uniquement)
+refs/

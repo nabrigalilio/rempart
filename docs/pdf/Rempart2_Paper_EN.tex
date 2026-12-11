@@ -1,0 +1,423 @@
+% Rempart2 — Post-Quantum Pre-Shared-Key Mutual Authentication Without Static Asymmetric Keys
+% Build: pdflatex Rempart2_Paper_EN.tex (3 passes)
+\documentclass[a4paper,10pt]{scrartcl}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{textcomp}
+\usepackage[english]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{microtype}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{booktabs,tabularx,longtable,array,multirow}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,backgrounds}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{ink}{HTML}{111827}
+\definecolor{anthr}{HTML}{374151}
+\definecolor{fillg}{HTML}{F3F4F6}
+\definecolor{fillv}{HTML}{F9FAFB}
+\definecolor{accent}{HTML}{1E3A8A}
+
+\captionsetup{font=small,labelfont=bf,labelsep=colon}
+\setlist{itemsep=2pt,topsep=4pt}
+\setkomafont{disposition}{\normalfont\bfseries}
+\setkomafont{title}{\normalfont\bfseries}
+\renewcommand{\arraystretch}{1.14}
+\emergencystretch=2em
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Rempart2 --- Post-Quantum PSK Key Establishment Without Static Asymmetric Keys}
+\fancyhead[R]{\small Revision 2.0, December 2026}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% Notation
+\newcommand{\Hs}{\mathcal{H}}
+\newcommand{\Ext}{\mathsf{Extract}}
+\newcommand{\EL}{\mathsf{ExpandLabel}}
+\newcommand{\AEAD}{\mathsf{AEAD}}
+\newcommand{\HMAC}{\mathsf{HMAC}}
+\newcommand{\MH}{\mathsf{MixHash}}
+\newcommand{\Enc}{\mathsf{Encaps}}
+\newcommand{\Dec}{\mathsf{Decaps}}
+\newcommand{\KG}{\mathsf{KeyGen}}
+\newcommand{\cat}{\,\|\,}
+\newcommand{\lbl}[1]{\texttt{"#1"}}
+
+\tikzset{
+  life/.style={draw=anthr,line width=0.6pt},
+  box/.style={draw=anthr,fill=fillg,line width=0.5pt,minimum height=7mm,inner sep=3pt,font=\small},
+  msg/.style={-{Latex[length=2mm]},draw=ink,line width=0.6pt},
+  crit/.style={-{Latex[length=2mm]},draw=accent,line width=0.9pt},
+  lab/.style={font=\footnotesize,fill=white,inner sep=1.5pt},
+  note/.style={font=\footnotesize,text=anthr,align=left}
+}
+
+\title{Rempart2\\[4pt]\large A Post-Quantum Mutual Authentication and Key-Establishment Protocol\\Based Solely on Per-Client Pre-Shared Keys}
+\author{%
+  Nabri Galilio\\{\small\href{mailto:nabrigalilio@gmail.com}{\texttt{nabrigalilio@gmail.com}}}
+  \and
+  Amine Raji\\{\small\url{https://aminrj.com/about/}}%
+}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+\begin{abstract}
+\noindent Existing post-quantum key-establishment protocols---whether extending TLS~1.3, DTLS, IKEv2, or WireGuard---almost universally retain either algorithm negotiation and certificate management, or static asymmetric identity keys for every user. In closed networks and pre-provisioned systems where each client already receives an individual 256-bit pre-shared key (PSK), static asymmetric keys unnecessarily enlarge the long-term quantum attack surface, computational cost, and key-lifecycle complexity.
+
+We present \emph{Rempart2} (\texttt{Rempart2\_NNpsk0\_MLKEM1024\_ChaChaPoly\_SHA384}), a transport-agnostic, one-round-trip (two-message) cryptographic protocol for mutual authentication and session-key establishment with no algorithm negotiation and no static asymmetric keys. Its design rests on five choices: (i)~purely symmetric authentication via a per-client PSK derived on the server without per-peer secret storage from \texttt{MasterKey}, \texttt{ServerID}, \texttt{ClientID}, and a generation counter \texttt{KeyGen} enabling individual revocation (RFC~9257 and RFC~9258); (ii)~a single ephemeral ML-KEM-1024 exchange (FIPS~203) dedicated solely to post-quantum forward secrecy; (iii)~a secret-keyed anti-DoS ingress filter (directional MAC1 and MAC2 cookie) that prevents unauthenticated senders from triggering any post-quantum computation; (iv)~256-bit key-committing HMAC-SHA384 handshake authenticators and IRTF CFRG AEAD usage limits; and (v)~a hardware-agnostic specification that optionally supports binding a client to a physical machine (TPM~2.0 endorsement key and hardware PSK holder). We explicitly discuss the inherent limits of a PSK-only model (KCI, linkable routing identifier, clock synchronization, and absence of disk-persisted ratcheting). We prove security both computationally (AKE-PFS game-hopping reduction) and symbolically in Tamarin under a non-binding ML-KEM model (16/16 lemmas verified plus 3 observational-equivalence privacy properties). Finally, we evaluate a C11 reference implementation (tested over UDP, 80 unit tests, 20 UDP tests, Welch's $t$-test constant-time checks, and deterministic KAT vectors) against WireGuard, TLS~1.3 \texttt{psk\_dhe\_ke}, and DTLS~1.2 on OpenSSL~3.5.5.
+\end{abstract}
+
+\tableofcontents
+
+% ═══════════════════════════════════════════════════════════════════
+\section{Introduction}\label{sec:intro}
+
+A cryptographically relevant quantum computer threatens both the authentication and the confidentiality of elliptic-curve Diffie-Hellman protocols [28]. Because passive adversaries can already record encrypted traffic for future decryption (\emph{harvest now, decrypt later}), standards and national advisories published between 2022 and 2026---NIST FIPS~203 [1], NIST SP~800-227 [25], NIST IR~8547 [3], ANSSI [4], BSI TR-02102-1 [35], and NSA CNSA~2.0 [2]---converge on the rapid deployment of lattice-based key-encapsulation mechanisms (ML-KEM) and the deprecation of classical ECDH after 2030.
+
+Prior work has followed three main paths. General-purpose protocols (TLS~1.3 [7], DTLS~1.3 [29], IKEv2 [9,31]) add hybrid (RFC~10024 [33]) or standalone ML-KEM [37] groups while retaining rich negotiation, extensions, and large codebases. KEM-authenticated protocols (KEMTLS [11], PQNoise [12], PQ-WireGuard [10], Rosenpass) eliminate handshake signatures but keep static asymmetric keys, requiring multiple KEM encapsulations per handshake or static public keys of several hundred kilobytes (Classic McEliece). By contrast, in closed deployments---site-to-site links, managed fleets, or host-to-HSM channels---peers are provisioned by a single authority and can share an individual 256-bit symmetric key.
+
+Rempart2 pushes this observation to its logical conclusion: authentication is entrusted entirely to a per-client PSK (immune to Shor's algorithm and retaining 128-bit security against Grover's algorithm), while the protocol's sole asymmetric primitive---one ephemeral ML-KEM-1024 exchange---is used strictly for forward secrecy.
+
+\paragraph{Contributions.}
+\begin{enumerate}
+  \item \textbf{Minimal 1-RTT cryptographic protocol.} Rempart2 establishes directional transport keys in two messages (1\,621 and 1\,609 logical bytes) with a single ephemeral ML-KEM-1024 operation per peer, no negotiation, no static asymmetric keys, no disk state, and no coupling to the underlying transport (evaluated over UDP). Handshake tags use 256-bit key-committing HMAC-SHA384, and ChaCha20-Poly1305 data transport enforces IRTF CFRG multi-user limits [36].
+  \item \textbf{Zero-storage server PSK derivation and individual revocation.} The server stores no per-client PSKs; it derives each client's key at startup from \texttt{MasterKey}, \texttt{ServerID}, \texttt{ClientID}, and \texttt{KeyGen}, adhering to RFC~9257 [26] and RFC~9258 [30] context binding while enabling instant per-client revocation.
+  \item \textbf{Secret-keyed anti-DoS filtering.} Unlike WireGuard's public MAC1, Rempart2 authenticates every fragment with a secret directional MAC1, supplemented under load by an address-bound MAC2 cookie and an in-memory $\pm 30$~s freshness window checked \emph{before} ML-KEM encapsulation.
+  \item \textbf{Dual security proof (computational + Tamarin).} We provide a concrete AKE-PFS game-hopping reduction (Theorem~1) alongside a 16/16 verified Tamarin model capturing ML-KEM non-binding (\texttt{mal\_ct}/\texttt{twin} per Cremers et al., CCS~2024 [14], and Schmieg~2024 [34]), server restarts, KCI traces, and 3 observational-equivalence privacy checks.
+  \item \textbf{Reproducible C11 implementation, benchmarks, KATs, and constant-time tests.} On an Intel Core Ultra~7~255U, Rempart2 completes a full handshake in 95.2~\textmu s median (91.7~\textmu s over real kernel UDP loopback)---2.5$\times$ faster than WireGuard's classical crypto handshake, 2.3$\times$ faster than OpenSSL~3.5.5 TLS~1.3 \texttt{psk\_dhe\_ke}+\texttt{MLKEM1024}, and 9.2$\times$ faster at rejecting forged DoS initiations than WireGuard---with Welch's $t$-test confirming $|t| < 1$ across constant-time checks.
+\end{enumerate}
+
+% ═══════════════════════════════════════════════════════════════════
+\section{Related Work and Positioning}\label{sec:related}
+
+Table~\ref{tab:cmp} positions Rempart2 against deployed and standardized key-establishment protocols.
+
+\begin{table}[ht]
+\centering\footnotesize
+\caption{Comparison of post-quantum and PSK-capable key-establishment protocols.}\label{tab:cmp}
+\begin{tabularx}{\textwidth}{@{}l Y Y Y Y Y Y@{}}
+\toprule
+ & WireGuard [6] & DTLS~1.3 \texttt{psk\_dhe\_ke} + ML-KEM [29,37] & IKEv2 + PPK [9,31] & PQNoise \texttt{NNpsk0} [12] & Rosenpass & \textbf{Rempart2} \\
+\midrule
+Static asym. keys & yes (X25519) & \textbf{none} & yes (cert./raw) & \textbf{none} & yes (McEliece) & \textbf{none} \\
+Asym. ops / peer & 4 DH & \textbf{1 KEM} (or hybrid) & $\geq 2$ DH/KEM & \textbf{1 KEM} & multiple KEMs & \textbf{1 KEM} \\
+Quantum resistance & PSK only & yes & yes (RFC~9370) & yes & yes & \textbf{yes} \\
+Negotiation & no & yes & yes & no & no & \textbf{no} \\
+Messages / RTT & 2 / 1 & $\geq 3$ / 1 (+HRR) & $\geq 4$ / 2 & 2 / 1 & 4 / 2 & \textbf{2 / 1} \\
+Anti-DoS & public MAC1, cookie & HRR cookie & cookie & out of scope & biscuits & \textbf{secret MAC1, cookie} \\
+Handshake anti-replay & TAI64N & randoms (no NTP) & nonces & out of scope & biscuits & \textbf{timestamp $\pm 30$~s} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Comparison with TLS~1.3 / DTLS~1.3 PSK modes and EDHOC.}
+TLS~1.3 [7] and DTLS~1.3 [29] offer two certificate-free PSK modes: \texttt{psk\_ke} (zero asymmetric operations, but no forward secrecy, discouraged by RFC~9257 [26]) and \texttt{psk\_dhe\_ke}, which performs \textbf{one ephemeral exchange}---matching Rempart2's single-KEM asymmetric cost when instantiated with standalone ML-KEM [37]. Rempart2 differentiates itself architecturally: eliminating negotiation, extensions, alerts, and complex state machines shrinks the codebase by an order of magnitude; secret MAC1 filtering silently drops unauthenticated datagrams before reassembly (port-scan stealth); and master-key derivation removes per-peer secret storage on the server. Conversely, DTLS~1.3 avoids clock-synchronization requirements (using random nonces) and natively rotates PSKs via resumption tickets. EDHOC (RFC~9528 [32]) targets similar compactness over UDP/CoAP, including PSK mode, but remains centered on classical ECDH and COSE cipher-suite negotiation.
+
+\paragraph{Comparison with WireGuard.}
+Rempart2 borrows WireGuard's operational ergonomics [6,15] (32-bit session indices, address-bound cookies, 2\,048-bit replay window, timers) while replacing its static Curve25519 identity keys with a mandatory per-client PSK and a single ephemeral ML-KEM-1024 exchange. Because WireGuard's PSK is optional and authentication relies on static X25519 keys, its MAC1 key is public; in Rempart2, MAC1 is secret and directional, blocking unauthenticated peers before any asymmetric computation.
+
+% ═══════════════════════════════════════════════════════════════════
+\section{Design Rationale}\label{sec:design}
+
+\subsection{Fixed Cipher Suite and Primitives}
+
+The protocol identifier \texttt{Rempart2\_NNpsk0\_MLKEM1024\_ChaChaPoly\_SHA384} is hashed into the initial chaining state; no negotiation field exists on the wire, excluding downgrade attacks by construction.
+
+\begin{table}[ht]
+\centering\small
+\caption{Cryptographic primitives of Rempart2.}\label{tab:prim}
+\begin{tabularx}{\textwidth}{@{}l l l Y@{}}
+\toprule
+Role & Algorithm & Standard & Sizes (bytes) \\
+\midrule
+Ephemeral KEM & ML-KEM-1024 & FIPS 203 [1] & $ek$ 1\,568, $dk$ 3\,168, $ct$ 1\,568, $ss$ 32 \\
+Hash, transcript & SHA-384 & FIPS 180-4 & 48 \\
+Key derivation & HKDF-SHA384 (\texttt{HkdfLabel}) & RFC 5869 [18], RFC 8446 [7] & PRK 48 \\
+Handshake auth. & Truncated HMAC-SHA384 & RFC 2104 & 32 ($tag$, $c_{conf}$) \\
+Anti-DoS filter & Truncated HMAC-SHA384 & RFC 2104 & 16 (MAC1, MAC2, cookie) \\
+Data transport & ChaCha20-Poly1305 & RFC 8439 [8] & key 32, nonce 12, tag 16 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+ChaCha20-Poly1305 (RFC~8439 [8]) provides constant-time execution across architectures without hardware AES acceleration and is recognized by ANSSI, BSI, WireGuard, and TLS~1.3. For handshake authentication ($tag$, $c_{conf}$), we deliberately replace empty-plaintext AEAD (16-byte Poly1305 tag, non-key-committing [39,40]) with 256-bit HMAC-SHA384, aligning with TLS~1.3 \texttt{Finished}. Transport sessions enforce IRTF CFRG usage limits (\texttt{draft-irtf-cfrg-aead-limits-13} \S5.2 [36]): rekey at $2^{36}$ messages, reject at $2^{37}$ messages, and immediate session deactivation after $2^{24}$ decryption failures.
+
+\subsection{Why a Per-Client PSK Instead of Static Asymmetric Keys}\label{sec:whypsk}
+
+In closed deployments where clients are enrolled by an administrator, replacing per-user static asymmetric keys with a per-client 256-bit PSK yields four concrete benefits:
+\begin{enumerate}
+  \item \textbf{Reduced long-term attack surface.} Static ECDH keys fall to Shor's algorithm, and static PQ KEM or signature keys create long-term algebraic targets. A 256-bit PSK is unaffected by Shor and preserves 128-bit security against Grover.
+  \item \textbf{Minimal asymmetric cost.} Static-key authentication requires 4 DH operations per peer (WireGuard) or multiple KEMs and large keys (PQ-WireGuard, Rosenpass). Rempart2 uses a single ephemeral ML-KEM-1024 exchange solely for forward secrecy.
+  \item \textbf{Secret anti-DoS filter and zero server PSK storage.} Deriving MAC1 from the PSK bars unauthenticated peers from triggering ML-KEM, while server-side derivation from \texttt{MasterKey}, \texttt{ServerID}, \texttt{ClientID}, and \texttt{KeyGen} provides client isolation and individual revocation without storing a PSK database.
+  \item \textbf{Optional machine binding.} While the wire protocol is completely hardware-agnostic (a \texttt{0600} file suffices, as in WireGuard), deployments can bind a client to a physical machine by deriving \texttt{ClientID} from the TPM~2.0 Endorsement Key (EK) and confining $\HMAC(psk_X, \cdot)$ inside a TPM (\texttt{TPM2\_HMAC}) or HSM via the abstract \texttt{qn\_auth} holder.
+\end{enumerate}
+
+\paragraph{Why disk-persisted PSK ratcheting is kept optional.}
+Ratcheting the PSK after every confirmed session ($\mathit{psk}' = \EL(ms, \lbl{psk ratchet}, \varnothing, 32)$) would provide post-compromise security (PCS). Without static asymmetric keys to re-authenticate after a reboot, however, an in-memory ratchet either locks out restarting clients or permits rollback to the initial PSK (nullifying PCS), whereas a disk-persisted ratchet sacrifices statelessness and risks permanent desynchronization after crashes or snapshot restores. Rempart2 therefore keeps disk state at zero and relies on explicit per-client rotation via \texttt{KeyGen}.
+
+\begin{table}[ht]
+\centering\footnotesize
+\caption{Summary of Rempart2 strengths and acknowledged limitations.}\label{tab:procon}
+\begin{tabularx}{\textwidth}{@{}Y Y@{}}
+\toprule
+\textbf{Key Strengths} & \textbf{Acknowledged Limitations} \\
+\midrule
+No static asymmetric keys or PKI; purely symmetric authentication (Shor-immune). & \textbf{KCI}: stealing $psk_X$ allows impersonating $R$ to $I$ until \texttt{KeyGen} rotation. \\
+Single ephemeral ML-KEM-1024 (PQ forward secrecy); 2.5$\times$ faster in CPU than WireGuard and 2.3$\times$ faster than TLS~1.3 \texttt{psk\_dhe\_ke}+\texttt{MLKEM1024}. & \textbf{Wire size}: 3\,350~B total (vs.\ 240~B for WireGuard), requiring 2 UDP fragments under IPv6 MTU (avoidable with \texttt{ML-KEM-768}). \\
+Secret directional MAC1: 9.2$\times$ faster forged-M1 DoS rejection than WireGuard. & \textbf{Linkability}: fixed $pid$ allows linking a client's sessions (without revealing \texttt{ClientID}). \\
+Zero per-peer PSK storage on server, strict client isolation, and instant per-client revocation (\texttt{KeyGen}). & \textbf{No automatic PCS}: no disk-persisted PSK ratchet (deliberate anti-desynchronization choice). \\
+Transport- and hardware-agnostic specification, with optional TPM~2.0 / HSM machine binding. & \textbf{Clocks}: $\pm 30$~s window requires NTP on networks (replaceable by a monotonic counter on USB/HSM). \\
+Fixed suite, no negotiation; formally verified (Tamarin 16/16 + privacy) and computationally reduced (Theorem~1). & \textbf{Non-hybrid PFS}: if $psk_X$ leaks \emph{and} ML-KEM-1024 is broken, past sessions can be decrypted. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ═══════════════════════════════════════════════════════════════════
+\section{Protocol Specification}\label{sec:proto}
+
+\subsection{Notation, PSK Derivation, and Precomputation}
+
+Let $\Hs$ be SHA-384, $\cat$ concatenation, $\mathrm{le}_n$/$\mathrm{be}_n$ little-/big-endian $n$-byte integers, $\MH(x): h \leftarrow \Hs(h \cat x)$, and $\Ext(s, x) = \HMAC_{\mathrm{SHA384}}(s, x)$. Key derivation uses TLS~1.3 \texttt{HkdfLabel} framing (RFC~8446 \S7.1) with unified prefix \lbl{rp2 }:
+\[
+  \EL(S, \ell, c, L) = \text{HKDF-Expand}\big(S,\ \mathrm{be}_2(L) \cat \mathrm{u8}(4+|\ell|) \cat \lbl{rp2 } \cat \ell \cat \mathrm{u8}(|c|) \cat c,\ L\big).
+\]
+In server master-key mode, each client's 256-bit PSK is derived at startup from \texttt{MasterKey} (32~B), public \texttt{ServerID} (16~B), public \texttt{ClientID}$_X$ (16~B), and $\mathit{KeyGen}_X \ge 1$ (32-bit integer):
+\begin{align*}
+  prk_{m} &= \Ext(\lbl{rp2 master}, \mathit{MasterKey}), \\
+  psk_X   &= \EL\!\left(prk_{m},\ \lbl{client psk},\ \mathit{ServerID} \cat \mathit{ClientID}_X \cat \mathrm{le}_4(\mathit{KeyGen}_X),\ 32\right).
+\end{align*}
+\texttt{MasterKey} is zeroized immediately after loading. From $psk_X$, each peer precomputes:
+$ck_0 = \Hs(\texttt{Rempart2\_NNpsk0\_MLKEM1024\_ChaChaPoly\_SHA384})$,
+$h_0 = \Hs(ck_0 \cat \lbl{Rempart v2})$,
+$ck_s = \HMAC(psk_X, ck_0)$,
+$pid = \EL(ck_s, \lbl{pid}, \varnothing, 8)$,
+$K_{mac1,I/R} = \EL(ck_s, \lbl{mac1 i}/\lbl{mac1 r}, \varnothing, 32)$,
+$K_{cookie} = \EL(ck_s, \lbl{cookie}, \varnothing, 32)$, and
+$h_p = \Hs(h_0 \cat pid)$.
+
+\subsection{Handshake Messages and Transport Keys}
+
+\begin{figure}[ht]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[box] (I) at (0,0) {Initiator $I$};
+  \node[box] (R) at (8.8,0) {Responder $R$};
+  \draw[life] (0,-0.4) -- (0,-8.5);
+  \draw[life] (8.8,-0.4) -- (8.8,-8.5);
+  \node[note,anchor=east] at (-0.15,-0.95) {$(ek_e,dk_e) \leftarrow \KG()$};
+  \node[note,anchor=east] at (-0.15,-1.40) {$t \leftarrow \HMAC(psk, \lbl{rp2 m1 auth} \cat h_2 \cat ts)$};
+  \node[note,anchor=east] at (-0.15,-1.85) {$ts_{enc},\ tag \leftarrow \HMAC(k_{auth}, h_3)$};
+  \draw[crit] (0,-2.35) -- node[lab,above]{M1: $idx_I,\ pid,\ ek_e,\ ts_{enc},\ tag$ \quad (1\,621 B, 2 frags)} (8.8,-2.35);
+  \node[note,anchor=west] at (8.95,-2.75) {MAC1 $\rightarrow$ [MAC2] $\rightarrow$ rate limit};
+  \node[note,anchor=west] at (8.95,-3.20) {FIPS~203 \S7.2 check on $ek_e$};
+  \node[note,anchor=west] at (8.95,-3.65) {verify $tag$, $ts \in (\max(ts_{\mathrm{last}}, t_R{-}30),\, t_R{+}30]$};
+  \node[note,anchor=west] at (8.95,-4.10) {$(ct, ss) \leftarrow \Enc(ek_e)$};
+  \draw[crit] (8.8,-4.75) -- node[lab,above]{M2: $idx_R,\ idx_I,\ ct,\ c_{conf}$ \quad (1\,609 B, 2 frags)} (0,-4.75);
+  \node[note,anchor=east] at (-0.15,-5.20) {$ss \leftarrow \Dec(dk_e, ct)$};
+  \node[note,anchor=east] at (-0.15,-5.65) {verify $c_{conf}$, zeroize $dk_e$};
+  \draw[msg] (0,-6.35) -- node[lab,above]{first transport packet (29 B keepalive)} (8.8,-6.35);
+  \node[note,anchor=west] at (8.95,-6.35) {session confirmed};
+  \draw[msg,{Latex[length=2mm]}-{Latex[length=2mm]}] (0,-7.55) -- node[lab,above]{ChaCha20-Poly1305 transport} (8.8,-7.55);
+\end{tikzpicture}%
+}
+\caption{Rempart2 handshake sequence. Highlighted arrows carry the sole ephemeral ML-KEM-1024 exchange.}\label{fig:seq}
+\end{figure}
+
+\paragraph{M1 ($I \to R$, 1\,621~B logical; $841+840$~B in two fragments).} Starting from $h \leftarrow h_p$:
+\begin{align*}
+& idx_I \leftarrow \$^{4};\quad (ek_e, dk_e) \leftarrow \KG();\quad \MH(\mathrm{le}_4(idx_I));\quad \MH(ek_e)\ (= h_2);\\
+& t = \HMAC(psk_X, \lbl{rp2 m1 auth} \cat h_2 \cat \mathrm{le}_8(ts));\quad ck_1 = \Ext(ck_s, t);\\
+& ts_{enc} = \mathrm{le}_8(ts) \oplus \EL(ck_s, \lbl{m1 ts}, h_2, 8);\quad \MH(ts_{enc})\ (= h_3);\\
+& k_{auth} = \EL(ck_1, \lbl{m1 auth}, h_3, 32);\quad tag = \HMAC(k_{auth}, h_3)[0..32);\quad \MH(tag).
+\end{align*}
+
+\paragraph{M2 ($R \to I$, 1\,609~B logical; $835+834$~B in two fragments).} After checking $pid$, constant-time MAC1, MAC2 under load, 50~M1/s/peer rate limit, FIPS~203 \S7.2 modulus check on $ek_e$, constant-time $tag$, and $ts \in (\max(ts_{\mathrm{last}}, t_R - 30\,\mathrm{s}), t_R + 30\,\mathrm{s}]$ (all \emph{before} encapsulation):
+\begin{align*}
+& idx_R \leftarrow \$^{4};\quad \MH(\mathrm{le}_4(idx_R));\quad (ct, ss) \leftarrow \Enc(ek_e);\quad \MH(ct)\ (= h_6);\quad ck = \Ext(ck_1, ss);\\
+& k_{conf} = \EL(ck, \lbl{m2 conf}, h_6, 32);\quad c_{conf} = \HMAC(k_{conf}, h_6)[0..32);\quad \MH(c_{conf});\\
+& ms = \EL(ck, \lbl{master}, h, 48).
+\end{align*}
+Directional transport keys are derived as $ats_d = \EL(ms, \lbl{i traffic}/\lbl{r traffic}, \varnothing, 48)$, $k_d = \EL(ats_d, \lbl{key}, \varnothing, 32)$, $iv_d = \EL(ats_d, \lbl{iv}, \varnothing, 12)$, with nonce $iv_d \oplus (0^4 \cat \mathrm{be}_8(ctr))$ and the 13-byte header authenticated as AD.
+
+% ═══════════════════════════════════════════════════════════════════
+\section{Security Analysis and Computational Proof}\label{sec:sec}
+
+\subsection{Threat Model and KEM Binding}
+
+We consider a Dolev-Yao adversary who controls the network, records traffic, may break ML-KEM-1024 in the future, and can compromise individual client PSKs, a server \texttt{MasterKey}, or an ephemeral value $t$ in memory. Because expanded-key ML-KEM is neither \texttt{MAL-BIND-K-CT} nor \texttt{MAL-BIND-K-PK} (Cremers et al., CCS~2024 [14]; Schmieg~2024 [34]), Rempart2 hashes both $ek_e$ and $ct$ into the transcript $h$, passes $h$ as context to every $\EL$, and authenticates $h$ with 256-bit key-committing HMAC-SHA384 tags ($tag$, $c_{conf}$), adhering to NIST SP~800-227 [25]. Directional MAC1 keys and \texttt{ServerID}/\texttt{ClientID} binding prevent Selfie reflection attacks [13].
+
+\subsection{Computational Security Proof (AKE-PFS Reduction)}\label{sec:comp}
+
+\paragraph{Theorem~1 (Key Indistinguishability and Forward Secrecy).}
+\emph{Let $\mathcal{A}$ be any PPT adversary making at most $q_s$ session queries across $n_c$ clients enrolled under a single \texttt{MasterKey}, respecting test-session freshness (no \texttt{RevPSK} or \texttt{RevMaster} before the test handshake completes; post-completion compromises are permitted provided $dk_e$ is uncorrupted). Then:}
+\begin{align*}
+  \mathrm{Adv}_{\mathrm{Rempart2}}^{\mathrm{AKE\text{-}PFS}}(\mathcal{A}) \;\le\;&
+    \frac{n_c(n_c - 1)}{2^{65}}
+    + \mathrm{Adv}_{\mathrm{SHA384}}^{\mathrm{CR}}(\mathcal{B}_1)
+    + \mathrm{Adv}_{\mathrm{HKDF}}^{\mathrm{PRF}}(\mathcal{B}_2)
+    + 2\,n_c\,\mathrm{Adv}_{\mathrm{HMAC}}^{\mathrm{PRF}}(\mathcal{B}_3) \\
+  & + q_s\,\mathrm{Adv}_{\mathrm{ML\text{-}KEM}}^{\mathrm{IND\text{-}CCA}}(\mathcal{B}_4)
+    + q_s\,\mathrm{Adv}_{\mathrm{HKDF}}^{\mathrm{dual\text{-}PRF}}(\mathcal{B}_5)
+    + \frac{q_s}{2^{256}}.
+\end{align*}
+
+\paragraph{Proof (Sequence of Games).}
+\emph{Game~0} is the real AKE-PFS experiment.
+\emph{Game~1 (Collision freedom)}: abort if two distinct clients share a 64-bit $pid$ (probability $\le \binom{n_c}{2}/2^{64} = n_c(n_c-1)/2^{65}$) or if two distinct transcripts yield the same SHA-384 digest ($\mathrm{Adv}_{\mathrm{SHA384}}^{\mathrm{CR}}(\mathcal{B}_1)$).
+\emph{Game~2 (MasterKey isolation)}: by the PRF security of HKDF-SHA384 on \texttt{MasterKey}, replace each derived $psk_X$ with an independent uniform 256-bit key ($\mathrm{Adv}_{\mathrm{HKDF}}^{\mathrm{PRF}}(\mathcal{B}_2)$).
+\emph{Game~3 (Pre-compromise authentication)}: across the $n_c$ clients, replace $\HMAC(psk_X, ck_0)$ and $t = \HMAC(psk_X, \lbl{rp2 m1 auth} \cat h_2 \cat ts)$ with independent random functions ($2\,n_c\,\mathrm{Adv}_{\mathrm{HMAC}}^{\mathrm{PRF}}(\mathcal{B}_3)$). While $psk_X$ is uncorrupted prior to test-session completion, forging a 256-bit $tag$ or $c_{conf}$ on an unpartnered transcript succeeds with probability at most $q_s/2^{256}$, guaranteeing matching transcripts $h$ (including $ek_e$ and $ct$).
+\emph{Game~4 (Forward secrecy)}: guess the test session index (loss $q_s$) and embed an ML-KEM-1024 IND-CCA challenge $(ek^*, ct^*, ss^*)$. Since $dk_e$ is erased after decapsulation and partner matching holds from Game~3, $ss$ is replaced by a uniform 256-bit string even under subsequent PSK/\texttt{MasterKey} compromise ($q_s\,\mathrm{Adv}_{\mathrm{ML\text{-}KEM}}^{\mathrm{IND\text{-}CCA}}(\mathcal{B}_4)$).
+\emph{Game~5 (Key pseudorandomness)}: in $ck = \Ext(ck_1, ss)$, at least one input is uniform ($ck_1$ if $psk_X$ remains secret, $ss$ if ML-KEM holds). By the dual-PRF property of HKDF-Extract [18] and PRF security of $\EL$, $ms$ and $(k_{I\to R}, iv_{I\to R}, k_{R\to I}, iv_{R\to I})$ are indistinguishable from uniform random strings ($q_s\,\mathrm{Adv}_{\mathrm{HKDF}}^{\mathrm{dual\text{-}PRF}}(\mathcal{B}_5)$), leaving $\mathcal{A}$ with advantage $0$ in Game~5. \hfill $\square$
+
+% ═══════════════════════════════════════════════════════════════════
+\section{Formal Verification in Tamarin}\label{sec:formal}
+
+We formalize Rempart2 in Tamarin~1.12.0 (Maude~3.5.1) via two theories matching the C implementation. In \texttt{formal/rempart3.spthy}, ML-KEM is explicitly modeled as a \emph{non-binding} KEM via $\mathsf{kemdec}(\mathsf{mal\_ct}(k, sk), sk) = k$ and $\mathsf{kemdec}(\mathsf{kemenc}(k, \mathsf{pk}(sk)), \mathsf{twin}(sk)) = k$ [14,34], alongside unbounded server restarts and compromise oracles (\texttt{Reveal\_PSK}, \texttt{Reveal\_Master}, \texttt{Reveal\_T}, \texttt{Break\_KEM}). All \textbf{16/16 lemmas} are automatically verified by \texttt{formal/prove.sh} (Table~\ref{tab:lemmas}). In \texttt{formal/rempart3\_privacy.spthy} (\texttt{--diff} mode), Tamarin verifies client-identity hiding (\texttt{ANON}) and clock hiding (\texttt{CLOCK}, 824~steps), and falsifies \texttt{LINK} as expected due to fixed $pid$.
+
+\begin{table}[ht]
+\centering\footnotesize
+\caption{Formal verification results for \texttt{formal/rempart3.spthy} (16/16 verified, Tamarin~1.12.0).}\label{tab:lemmas}
+\begin{tabularx}{\textwidth}{@{}l r r Y@{}}
+\toprule
+Lemma & Steps & Time & Verified Property \\
+\midrule
+\texttt{executable} & 15 & 30~s & honest completion without compromise \\
+\texttt{m1\_authentication} & 40 & 19~s & M1 origin even if $t$ leaks or ML-KEM breaks \\
+\texttt{leaked\_t\_useless} & 5 & 11~s & a leaked $t$ authenticates no other M1 \\
+\texttt{auth\_client\_injective} & 309 & 166~s & injective agreement of $I$ with $R$ on $(k_{I\to R}, k_{R\to I})$ \\
+\texttt{auth\_server\_injective} & 210 & 140~s & injective agreement of $R$ with $I$ after first packet \\
+\texttt{master\_secret}, \texttt{psk\_secret} & 3 / 7 & 11 / 11~s & secrecy of \texttt{MasterKey} and $psk_X$ (\texttt{[reuse]}) \\
+\texttt{dk\_secret}, \texttt{ss\_secret} & 4 / 93 & 11 / 46~s & secrecy of $dk_e$ and $ss$ (\texttt{[reuse]}) \\
+\texttt{replay\_after\_restart\_possible} & 13 & 18~s & post-restart M1 replay is modeled (sanity) \\
+\texttt{replay\_single\_session} & 32 & 33~s & replayed M1 never yields a second confirmed session \\
+\texttt{kci\_attack\_on\_client} / \texttt{\_server} & 29 / 38 & 37 / 136~s & expected KCI traces (\texttt{exists-trace}) \\
+\texttt{secrecy\_client} / \texttt{\_server} & 1\,090 / 60 & 868 / 14~s & session-key secrecy and forward secrecy \\
+\texttt{secrecy\_kem\_broken\_psk\_safe} & 8 & 10~s & ML-KEM broken: keys remain secret while PSK holds \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ═══════════════════════════════════════════════════════════════════
+\section{Implementation and Experimental Evaluation}\label{sec:eval}
+
+The C11 reference implementation ($\approx 2\,000$ LOC, \texttt{leancrypto}; optional \texttt{tpm2-tss}) passes \textbf{80 unit tests} and \textbf{20 end-to-end UDP tests} (\texttt{make test}, \texttt{-Wall -Wextra -Werror}), including per-client revocation via \texttt{rempart3-keygen rotate}. Table~\ref{tab:eval} reports single-threaded handshake benchmarks on an Intel Core Ultra~7~255U (Linux~7.0, OpenSSL~3.5.5, 100 warmup + 1\,000 iterations, \texttt{make bench}).
+
+\begin{table}[ht]
+\centering\footnotesize
+\caption{Comparative handshake benchmarks (Intel Core Ultra~7~255U, 1 core, OpenSSL~3.5.5 / leancrypto).}\label{tab:eval}
+\begin{tabularx}{\textwidth}{@{}Y r r r r@{}}
+\toprule
+Protocol & Median (\textmu s) & p95 (\textmu s) & Rate (hs/s) & Wire Size \\
+\midrule
+\textbf{Rempart2 (\texttt{ML-KEM-1024} + PSK, in-memory)} & \textbf{95.2} & \textbf{343.2} & \textbf{10\,500} & \textbf{3\,350~B} \\
+\textbf{Rempart2 (real UDP loopback, 5 datagrams)} & \textbf{91.7} & \textbf{102.1} & \textbf{10\,910} & \textbf{3\,379~B} \\
+WireGuard crypto (\texttt{Noise\_IKpsk2\_25519}) & 236.0 & 547.8 & 4\,237 & 240~B \\
+TLS~1.3 \texttt{psk\_dhe\_ke} + \texttt{MLKEM1024} & 220.7 & 427.9 & 4\,530 & 3\,642~B \\
+TLS~1.3 \texttt{psk\_dhe\_ke} + \texttt{SecP384r1MLKEM1024} & 893.2 & 944.8 & 1\,120 & 3\,836~B \\
+DTLS~1.2 \texttt{ECDHE-PSK} (X25519, non-PQ) & 145.6 & 155.1 & 6\,870 & 751~B \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{Handshake speed \& transport throughput.} Rempart2 is \textbf{2.5$\times$ faster} than WireGuard's classical cryptographic handshake, \textbf{2.3$\times$ faster} (and 292~B smaller) than TLS~1.3 \texttt{psk\_dhe\_ke}+\texttt{MLKEM1024}, and \textbf{9.4$\times$ faster} than hybrid \texttt{SecP384r1MLKEM1024} (OpenSSL~3.5.5 does not yet implement DTLS~1.3). On 1\,400~B payloads (seal+open), ChaCha20-Poly1305 transport achieves \textbf{472.4~MB/s (3.78~Gbps)} on a single core.
+  \item \textbf{DoS rejection cost.} Forged M1 fragments from unauthenticated senders are dropped at secret MAC1 in \textbf{3.1~\textmu s/pkt} ($\approx 320\,000$~pkt/s), versus \textbf{29.0~\textmu s/pkt} ($\approx 34\,500$~pkt/s) for WireGuard whose public MAC1 forces an X25519 DH before rejection---a \textbf{9.2$\times$} advantage.
+  \item \textbf{Statistical constant-time verification.} Using randomized class-order Welch's $t$-tests (\texttt{dudect} methodology, $|t| < 4.5$, \texttt{make kat}), no timing leakage is detected on \texttt{qn\_ct\_equal} ($N=100\,000$, $t = -0.53$), \texttt{qn\_frag\_mac1\_ok} ($N=40\,000$, $t = +0.76$), or ML-KEM implicit rejection in \texttt{qn\_kem\_decaps} ($N=10\,000$, $t = -0.22$).
+\end{itemize}
+
+% ═══════════════════════════════════════════════════════════════════
+\section{Future Work and Practical Use Cases}\label{sec:lim}
+
+\paragraph{Full VPN (\texttt{TUN}) integration and single-datagram \texttt{ML-KEM-768} profile.}
+Connecting the transport layer to a Linux \texttt{TUN} interface will enable full IP-tunnel evaluation under packet loss. Rempart2 defaults to \texttt{ML-KEM-1024} (Category~5) to meet NSA CNSA~2.0 [2], which does not authorize \texttt{ML-KEM-768}. For civilian or constrained links where NIST [1,25], IETF [33], and BSI [35] recommend \texttt{ML-KEM-768}, a dedicated profile ($ek = 1\,184$~B, $ct = 1\,088$~B) reduces M1 to 1\,237~B and M2 to 1\,129~B, fitting each message into a \textbf{single UDP datagram} below the 1\,280~B IPv6 minimum MTU with zero fragmentation.
+
+\paragraph{Protocol minimalism in the era of AI-assisted vulnerability discovery.}
+As autonomous AI agents increasingly audit large codebases to uncover flaws in complex parsers (extension negotiation, ASN.1/X.509 decoding, multi-version state machines), a fixed-suite, PKI-free specification implemented in $\approx 2\,000$ lines of C11 and backed by formal proofs mechanically shrinks the attack surface exposed to automated exploitation.
+
+\paragraph{Embedded and isolated deployments.}
+Beyond VPNs, Rempart2 naturally fits (1)~post-quantum encrypted channels between a host and a \textbf{USB HSM or hardware token} (replacing NTP with a monotonic counter or device nonce), and (2)~\textbf{cross-domain channels} between an untrusted container/VM/enclave and a privileged host daemon over \texttt{vsock}, or remote unlocking of critical applications. Mechanizing Theorem~1 in CryptoVerif [23] remains a natural theoretical extension.
+
+% ═══════════════════════════════════════════════════════════════════
+\section*{Appendix A: Deterministic Known-Answer Test Vectors (KAT)}
+\noindent Generated by \texttt{make kat} (\texttt{tests/test\_kat\_ct.c}) with $idx_I = \texttt{0x01020304}$, $ek_e = 0^{1568}$, and $ts = 1\,765\,290\,000 \times 10^9$~ns:
+\begin{small}
+\begin{verbatim}
+MasterKey = 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+ServerID  = a0a1a2a3a4a5a6a7a8a9aaabacadaeaf
+ClientID  = b0b1b2b3b4b5b6b7b8b9babbbcbdbebf   (KeyGen = 1)
+psk_X     = 624875383e58a27f89781590b7702127bc1ed474325d175332024dbed0a6d42c
+pid       = fd98cd2a0792687f
+K_mac1_I  = 829ba6fe3331696346ff59c627f882301fcfe8cfa74b92d64c9fd406560f1268
+K_mac1_R  = 428ab2c61825abc863daf54f116d922ae2e8630acfb0b64c96bab9fe377dcb04
+K_cookie  = bfffd6443388964b9ba07af135ad96939b50e362b36b24bb837c0a705d737508
+ts_enc    = f1f6c1d65758b310
+tag       = 2bca954b6f4573ac6db03f8f3b3d18f6c5084e30f5324733b2336ae302add1de
+\end{verbatim}
+\end{small}
+
+% ═══════════════════════════════════════════════════════════════════
+\section*{AI Assistance Disclosure}
+\noindent The cryptographic protocol design, architectural decisions, security-property definitions, experimental methodology, and technical validation are entirely the work of the authors. AI-based tools were used solely as occasional assistance for editorial polishing, LaTeX formatting, code optimization, and test tooling, under the continuous supervision, experimental verification, and sole scientific responsibility of the authors.
+
+% ═══════════════════════════════════════════════════════════════════
+\section*{References}
+\begin{small}
+\begin{enumerate}[label={[\arabic*]},leftmargin=*]
+  \item NIST, FIPS 203 \emph{Module-Lattice-Based Key-Encapsulation Mechanism Standard}, 2024.
+  \item NSA, \emph{Commercial National Security Algorithm Suite 2.0}, 2022 (updated FAQ).
+  \item NIST, IR 8547 \emph{Transition to Post-Quantum Cryptography Standards} (draft), 2024.
+  \item ANSSI, \emph{Position Paper on Post-Quantum Cryptography Migration}, 2022 \& 2023 follow-up.
+  \item T. Perrin, \emph{The Noise Protocol Framework}, rev.\ 34, 2018.
+  \item J. A. Donenfeld, \emph{WireGuard: Next Generation Kernel Network Tunnel}, NDSS 2017.
+  \item E. Rescorla, RFC 8446 \emph{The Transport Layer Security Protocol Version 1.3}, 2018.
+  \item Y. Nir, A. Langley, RFC 8439 \emph{ChaCha20 and Poly1305 for IETF Protocols}, 2018.
+  \item S. Fluhrer et al., RFC 8784 \emph{Mixing Preshared Keys in IKEv2 for Post-quantum Security}, 2020.
+  \item A. Hülsing, K.-C. Ning, P. Schwabe, F. Weber, P. Zimmermann, \emph{Post-quantum WireGuard}, IEEE S\&P 2021.
+  \item P. Schwabe, D. Stebila, T. Wiggers, \emph{Post-Quantum TLS Without Handshake Signatures}, ACM CCS 2020.
+  \item Y. Angel, B. Dowling, A. Hülsing, P. Schwabe, F. Weber, \emph{Post Quantum Noise}, ACM CCS 2022.
+  \item N. Drucker, S. Gueron, \emph{Selfie: reflections on TLS 1.3 with PSK}, IACR ePrint 2019/347.
+  \item C. Cremers, A. Dax, N. Medinger, \emph{Keeping Up with the KEMs}, ACM CCS 2024.
+  \item J. A. Donenfeld, \emph{WireGuard: Protocol \& Cryptography}, \url{https://www.wireguard.com/protocol/}.
+  \item T. Perrin, \emph{The Noise Protocol Framework}, \url{http://noiseprotocol.org/noise.pdf}.
+  \item D. J. Bernstein, \emph{TAI64, TAI64N, and TAI64NA}, \url{http://cr.yp.to/libtai/tai64.html}.
+  \item H. Krawczyk, \emph{Cryptographic Extraction and Key Derivation: The HKDF Scheme}, CRYPTO 2010; RFC 5869.
+  \item H. Krawczyk, \emph{SIGMA: the ``SIGn-and-MAc'' Approach to Authenticated Diffie-Hellman}, CRYPTO 2003.
+  \item K. Lauter, A. Mityagin, \emph{Security Analysis of KEA Authenticated Key Exchange Protocol} (KEA+), PKC 2006.
+  \item D. J. Bernstein, \emph{CurveCP: Usable security for the Internet}, \url{http://www.curvecp.org/}.
+  \item B. Dowling, K. G. Paterson, \emph{A Cryptographic Analysis of the WireGuard Protocol}, ACNS 2018.
+  \item B. Lipp, B. Blanchet, K. Bhargavan, \emph{A Mechanised Cryptographic Proof of the WireGuard Virtual Private Network Protocol}, IEEE EuroS\&P 2019.
+  \item J. A. Donenfeld, K. Milner, \emph{Formal Verification of the WireGuard Protocol} (Tamarin), 2017.
+  \item NIST, SP 800-227 \emph{Recommendations for Key-Encapsulation Mechanisms}, 2025.
+  \item R. Housley, RFC 9257 \emph{Guidance for External Pre-Shared Key (PSK) Usage in TLS}, 2022.
+  \item S. Toumi, \emph{Modular C11 Implementation of the WireGuard Protocol}, Capstone Report, 2026.
+  \item D. J. Bernstein, T. Lange, \emph{Post-quantum cryptography}, Nature 549, 2017.
+  \item E. Rescorla, H. Tschofenig, N. Modadugu, RFC 9147 \emph{The Datagram Transport Layer Security (DTLS) Protocol Version 1.3}, 2022.
+  \item D. Benjamin, C. A. Wood, RFC 9258 \emph{Importing External Pre-Shared Keys (PSKs) for TLS 1.3}, 2022.
+  \item C. Tjhai et al., RFC 9370 \emph{Multiple Key Exchanges in the Internet Key Exchange Protocol Version 2 (IKEv2)}, 2023.
+  \item G. Selander, J. Preuß Mattsson, F. Palombini, RFC 9528 \emph{Ephemeral Diffie-Hellman Over COSE (EDHOC)}, 2024.
+  \item D. Stebila, S. Fluhrer, S. Gueron, RFC 10024 \emph{Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3}, 2026.
+  \item S. Schmieg, \emph{Unbindable Kemmy Schmidt: ML-KEM is neither MAL-BIND-K-CT nor MAL-BIND-K-PK}, IACR ePrint 2024/523.
+  \item BSI, \emph{TR-02102-1 Cryptographic Mechanisms: Recommendations and Key Lengths}, 2025.
+  \item F. Günther, M. Thomson, C. A. Wood, \emph{Usage Limits on AEAD Algorithms}, IRTF CFRG \texttt{\footnotesize draft-irtf-cfrg-aead-limits-13}, 2026.
+  \item D. Connolly, \emph{ML-KEM Post-Quantum Key Agreement for TLS 1.3}, \texttt{\footnotesize draft-ietf-tls-mlkem-11}, 2026.
+  \item M. Barbosa et al., \emph{X-Wing: The Hybrid KEM You've Been Looking For}, IACR ePrint 2024/039.
+  \item A. Albertini, T. Duong, S. Gueron, S. Kölbl, A. Luykx, S. Schmieg, \emph{How to Abuse and Fix Authenticated Encryption Without Key Commitment}, USENIX Security 2022.
+  \item M. Bellare, V. T. Hoang, \emph{Efficient Schemes for Committing Authenticated Encryption}, EUROCRYPT 2022.
+\end{enumerate}
+\end{small}
+
+\end{document}
