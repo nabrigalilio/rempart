@@ -1,0 +1,342 @@
+/*
+ * Rempart2 — Rempart2_NNpsk0_MLKEM1024_ChaChaPoly_SHA384
+ * Tamarin model of the M1 / M2 handshake and key confirmation,
+ * as specified in docs/REMPART3_HANDSHAKE.md (revision 2) and implemented in
+ * src/protocol/qn_handshake.c, src/core/qn_peer.c, src/config/qn_conf.c.
+ *
+ *   tamarin-prover --prove formal/rempart3.spthy
+ *
+ * Roles and keys
+ *   - A server $S owns a MasterKey ~m and public ServerID $S. A client $C is
+ *     enrolled under its public ClientID $C and generation ~gen:
+ *         psk = ExpandLabel(Extract("rp2 master", m), "client psk", <$S, $C, ~gen>)
+ *   - Roles are fixed by the configuration files: the client only initiates
+ *     (client.conf), the server only responds (server.conf).
+ *
+ * Abstractions
+ *   - ML-KEM-1024 : IND-CCA KEM, kemdec(kemenc(k, pk(sk)), sk) = k.
+ *                   Binding (Cremers, Dax, Medinger, CCS 2024): ML-KEM with an
+ *                   expanded decapsulation key is neither MAL-BIND-K-CT nor
+ *                   MAL-BIND-K-PK (Schmieg 2024). Whoever knows a decapsulation
+ *                   key sk can therefore build
+ *                     mal_ct(k, sk) : another ciphertext decapsulating to k,
+ *                     twin(sk)      : another key pair decapsulating kemenc(k,
+ *                                     pk(sk)) to the same k.
+ *                   The client decapsulates any received ct: ss = kemdec(ct, dk).
+ *   - ChaCha20-Poly1305 : aead(k, m, ad), decryption only with k.
+ *   - SHA-384, HMAC, HKDF-Extract, ExpandLabel : free one-way functions.
+ *   - ts_enc = ts XOR ExpandLabel(ck_s, "m1 ts", h2, 8) is modelled as ts in
+ *     clear: the mask only hides the client's clock; authentication never
+ *     relies on it, so handing ts to the adversary is conservative.
+ *   - Fragmentation is abstracted: M1 / M2 are sent whole with their MAC1.
+ *   - Timestamps are fresh values. The responder keeps last_ts in memory only:
+ *     rule Server_Start opens a new run ~ep (restart) and the restriction
+ *     UniqueTimestamp accepts a given ts at most once PER RUN. The 30 s window
+ *     is not modelled, so a recorded M1 may be replayed once after every
+ *     restart, at any later time: an over-approximation of the real check.
+ *   - Cookies / MAC2 and the rate limit (DoS only) are not modelled.
+ *
+ * Adversary
+ *   - Dolev-Yao network.
+ *   - Reveal_PSK    : compromise of one client's PSK, at any time.
+ *   - Reveal_Master : compromise of a server's MasterKey (every client's PSK).
+ *   - Reveal_T      : leak of the value t of any M1 (memory of the client).
+ *   - Break_KEM     : ML-KEM broken (any ciphertext yields its shared secret).
+ */
+
+theory Rempart2
+begin
+
+builtins: hashing
+
+functions: ext/2, el/3, mac/2, mac32/2,
+           aead/3, adec/2,
+           pk/1, kemenc/2, kemdec/2, mal_ct/2, twin/1
+
+equations: adec(k, aead(k, m, ad)) = m,
+           kemdec(kemenc(k, pk(sk)), sk) = k,
+           kemdec(mal_ct(k, sk), sk) = k,
+           kemdec(kemenc(k, pk(sk)), twin(sk)) = k
+
+/* ───────────────────────────── Setup and compromise ───────────────────────────── */
+
+rule Setup_Server:
+    [ Fr(~m) ]
+  --[ SetupServer($S), MasterGen($S, ~m) ]->
+    [ !Master($S, ~m) ]
+
+/* rempart3-keygen client: [Peer] ClientID + KeyGen added, psk derived from MasterKey + ServerID */
+rule Enrol_Client:
+  let psk = el(ext('rp2 master', m), 'client psk', <$S, $C, ~gen>)
+  in
+    [ !Master($S, m), Fr(~gen) ]
+  --[ Setup($C, $S), Neq($C, $S), PSKGen($C, $S, psk) ]->
+    [ !PSK_C($C, $S, psk), !PSK_S($S, $C, psk), !Pair($C, $S, psk), Out(~gen) ]
+
+/* Server (re)start: last_ts lives in memory only and is lost at each restart.
+ * Restarts are unbounded and several runs may coexist (over-approximation). */
+rule Server_Start:
+    [ !Master($S, m), Fr(~ep) ] --[ Start($S, ~ep) ]-> [ !Run($S, ~ep) ]
+
+rule Reveal_PSK:
+    [ !Pair(C, S, psk) ] --[ RevPSK(C, S) ]-> [ Out(psk) ]
+
+rule Reveal_Master:
+    [ !Master(S, m) ] --[ RevMaster(S) ]-> [ Out(m) ]
+
+rule Break_KEM:
+    [ !EphDK(dk) ] --[ KEMBroken() ]-> [ Out(dk) ]
+
+/* ────────────────────────────────── M1  C -> S ────────────────────────────────── */
+
+rule C_1_Send_M1:
+  let ck0  = h('Rempart2_NNpsk0_MLKEM1024_ChaChaPoly_SHA384')
+      h0   = h(<ck0, 'Rempart v2'>)
+      cks  = mac(psk, ck0)
+      pid  = el(cks, 'pid', '0')
+      kmi  = el(cks, 'mac1 i', '0')
+      hp   = h(<h0, pid>)
+      h1   = h(<hp, ~idx>)
+      h2   = h(<h1, pk(~dk)>)
+      t    = mac(psk, <'rp2 m1 auth', h2, ~ts>)
+      ck1  = ext(cks, t)
+      h3   = h(<h2, ~ts>)
+      tag  = mac32(el(ck1, 'm1 auth', h3), h3)
+      m1   = <'1', ~idx, pid, pk(~dk), ~ts, tag>
+  in
+    [ !PSK_C($C, $S, psk), Fr(~idx), Fr(~dk), Fr(~ts) ]
+  --[ SentM1($C, $S, ~ts), GenDK(~dk) ]->
+    [ Out(<m1, mac(kmi, m1)>), St_C1($C, $S, psk, ~idx, ~dk, ~ts), !T($C, $S, ~ts, t), !EphDK(~dk) ]
+
+/* t computed for this M1 leaks (memory dump of the client) */
+rule Reveal_T:
+    [ !T(C, S, ts, t) ] --[ RevT(C, S, ts) ]-> [ Out(t) ]
+
+/* ──────────────────────────── M1 -> M2 (server) ───────────────────────────── */
+
+rule S_1_Recv_M1_Send_M2:
+  let ck0  = h('Rempart2_NNpsk0_MLKEM1024_ChaChaPoly_SHA384')
+      h0   = h(<ck0, 'Rempart v2'>)
+      cks  = mac(psk, ck0)
+      pid  = el(cks, 'pid', '0')
+      kmi  = el(cks, 'mac1 i', '0')
+      kmr  = el(cks, 'mac1 r', '0')
+      hp   = h(<h0, pid>)
+      h1   = h(<hp, idx>)
+      h2   = h(<h1, ek>)
+      t    = mac(psk, <'rp2 m1 auth', h2, ts>)
+      ck1  = ext(cks, t)
+      h3   = h(<h2, ts>)
+      tag  = mac32(el(ck1, 'm1 auth', h3), h3)
+      m1   = <'1', idx, pid, ek, ts, tag>
+      h4   = h(<h3, tag>)
+      h5   = h(<h4, ~idxr>)
+      ct   = kemenc(~ss, ek)
+      h6   = h(<h5, ct>)
+      ck   = ext(ck1, ~ss)
+      ccf  = mac32(el(ck, 'm2 conf', h6), h6)
+      h7   = h(<h6, ccf>)
+      ms   = el(ck, 'master', h7)
+      kI   = el(el(ms, 'i traffic', '0'), 'key', '0')
+      kR   = el(el(ms, 'r traffic', '0'), 'key', '0')
+      m2   = <'2', ~idxr, idx, ct, ccf>
+  in
+    [ !PSK_S($S, $C, psk), !Run($S, ep), In(<m1, mac(kmi, m1)>), Fr(~idxr), Fr(~ss) ]
+  --[ AcceptTS($S, $C, ts, ep)
+    , AcceptM1($S, $C, ts)
+    , ServerSS($S, $C, ~ss)
+    , Running_S($S, $C, <kI, kR>) ]->
+    [ Out(<m2, mac(kmr, m2)>), St_S1($S, $C, ~idxr, kI, kR) ]
+
+/* ──────────────────────────────── M2 (client) ──────────────────────────────── */
+
+rule C_2_Recv_M2:
+  let ck0  = h('Rempart2_NNpsk0_MLKEM1024_ChaChaPoly_SHA384')
+      h0   = h(<ck0, 'Rempart v2'>)
+      cks  = mac(psk, ck0)
+      pid  = el(cks, 'pid', '0')
+      kmr  = el(cks, 'mac1 r', '0')
+      hp   = h(<h0, pid>)
+      h1   = h(<hp, ~idx>)
+      h2   = h(<h1, pk(~dk)>)
+      t    = mac(psk, <'rp2 m1 auth', h2, ~ts>)
+      ck1  = ext(cks, t)
+      h3   = h(<h2, ~ts>)
+      tag  = mac32(el(ck1, 'm1 auth', h3), h3)
+      h4   = h(<h3, tag>)
+      h5   = h(<h4, idxr>)
+      ss   = kemdec(ct, ~dk)
+      h6   = h(<h5, ct>)
+      ck   = ext(ck1, ss)
+      ccf  = mac32(el(ck, 'm2 conf', h6), h6)
+      h7   = h(<h6, ccf>)
+      ms   = el(ck, 'master', h7)
+      kI   = el(el(ms, 'i traffic', '0'), 'key', '0')
+      kR   = el(el(ms, 'r traffic', '0'), 'key', '0')
+      m2   = <'2', idxr, ~idx, ct, ccf>
+  in
+    [ St_C1($C, $S, psk, ~idx, ~dk, ~ts), In(<m2, mac(kmr, m2)>) ]
+  --[ Commit_C($C, $S, <kI, kR>)
+    , Running_C($C, $S, <kI, kR>)
+    , SecretC($C, $S, kI)
+    , SecretC($C, $S, kR) ]->
+    /* dk_e is erased: it is not kept in any state fact (forward secrecy) */
+    [ Out(<'4', idxr, aead(kI, 'keepalive', <'4', idxr>)>) ]
+
+/* ─────────────────── Key confirmation: first transport packet ─────────────────── */
+
+rule S_2_Recv_First_Packet:
+    [ St_S1($S, $C, idxr, kI, kR), In(<'4', idxr, aead(kI, data, <'4', idxr>)>) ]
+  --[ Commit_S($S, $C, <kI, kR>)
+    , SecretS($S, $C, kI)
+    , SecretS($S, $C, kR) ]->
+    [ ]
+
+/* ────────────────────────────────── Restrictions ───────────────────────────────── */
+
+restriction Inequality:
+  "All x #i. Neq(x, x) @ #i ==> F"
+
+/* One MasterKey per server name */
+restriction OneMaster:
+  "All S #i #j. SetupServer(S) @ #i & SetupServer(S) @ #j ==> #i = #j"
+
+/* One [Peer] per ClientID (rempart3-keygen refuses a duplicate) */
+restriction OnePeerPerClient:
+  "All C S #i #j. Setup(C, S) @ #i & Setup(C, S) @ #j ==> #i = #j"
+
+/* Server accepts a given (client, timestamp) at most once: ts > last_ts */
+restriction UniqueTimestamp:
+  "All S C ts ep #i #j. AcceptTS(S, C, ts, ep) @ #i & AcceptTS(S, C, ts, ep) @ #j ==> #i = #j"
+
+/* ──────────────────────────────────── Lemmas ──────────────────────────────────── */
+
+/* Sanity: an honest run completes on both sides, without any compromise */
+lemma executable:
+  exists-trace
+  "Ex C S k #i #j. Commit_C(C, S, k) @ #i & Commit_S(S, C, k) @ #j
+     & not (Ex A B #r. RevPSK(A, B) @ #r)
+     & not (Ex A #r. RevMaster(A) @ #r)
+     & not (Ex A B ts #r. RevT(A, B, ts) @ #r)
+     & not (Ex #b. KEMBroken() @ #b)"
+
+/* M1 origin: S only accepts an M1 created by C for S, unless this client's PSK
+ * or the server's MasterKey was compromised. Holds although t may leak and
+ * ML-KEM may be broken; compromise of OTHER clients is irrelevant. */
+lemma m1_authentication:
+  "All S C ts #i. AcceptM1(S, C, ts) @ #i ==>
+      (Ex #j. SentM1(C, S, ts) @ #j & #j < #i)
+    | (Ex #r. RevPSK(C, S) @ #r & #r < #i)
+    | (Ex #r. RevMaster(S) @ #r & #r < #i)"
+
+/* A leaked t authenticates no M1 other than the one it was computed for */
+lemma leaked_t_useless:
+  "All S C ts #i #l. AcceptM1(S, C, ts) @ #i & RevT(C, S, ts) @ #l ==>
+      (Ex #j. SentM1(C, S, ts) @ #j & #j < #i)
+    | (Ex #r. RevPSK(C, S) @ #r)
+    | (Ex #r. RevMaster(S) @ #r)"
+
+/* C authenticates S: injective agreement on the session keys */
+lemma auth_client_injective:
+  "All C S k #i. Commit_C(C, S, k) @ #i ==>
+      ( (Ex #j. Running_S(S, C, k) @ #j & #j < #i)
+        & not (Ex C2 S2 #i2. Commit_C(C2, S2, k) @ #i2 & not (#i2 = #i)) )
+    | (Ex #r. RevPSK(C, S) @ #r & #r < #i)
+    | (Ex #r. RevMaster(S) @ #r & #r < #i)"
+
+/* S authenticates C: injective agreement once the first packet is received */
+lemma auth_server_injective [reuse]:
+  "All S C k #i. Commit_S(S, C, k) @ #i ==>
+      ( (Ex #j. Running_C(C, S, k) @ #j & #j < #i)
+        & not (Ex S2 C2 #i2. Commit_S(S2, C2, k) @ #i2 & not (#i2 = #i)) )
+    | (Ex #r. RevPSK(C, S) @ #r & #r < #i)
+    | (Ex #r. RevMaster(S) @ #r & #r < #i)"
+
+/* ─────────────── Helper lemmas (reused by the secrecy lemmas) ─────────────── */
+
+/* The MasterKey is known only after Reveal_Master */
+lemma master_secret [reuse]:
+  "All S m #i #k. MasterGen(S, m) @ #i & K(m) @ #k ==>
+      Ex #r. RevMaster(S) @ #r & #r < #k"
+
+/* A client's PSK is known only after Reveal_PSK or Reveal_Master */
+lemma psk_secret [reuse]:
+  "All C S psk #i #k. PSKGen(C, S, psk) @ #i & K(psk) @ #k ==>
+      (Ex #r. RevPSK(C, S) @ #r & #r < #k)
+    | (Ex #r. RevMaster(S) @ #r & #r < #k)"
+
+/* The ephemeral ML-KEM key dk_e is known only once ML-KEM is broken */
+lemma dk_secret [reuse]:
+  "All dk #i #k. GenDK(dk) @ #i & K(dk) @ #k ==>
+      Ex #b. KEMBroken() @ #b & #b < #k"
+
+/* The server's KEM secret ss is known only if ML-KEM is broken, or if the
+ * M1 (hence ek) was forged with a PSK / MasterKey compromised beforehand */
+lemma ss_secret [reuse]:
+  "All S C ss #i #k. ServerSS(S, C, ss) @ #i & K(ss) @ #k ==>
+      (Ex #b. KEMBroken() @ #b & #b < #k)
+    | (Ex #r. RevPSK(C, S) @ #r & #r < #i)
+    | (Ex #r. RevMaster(S) @ #r & #r < #i)"
+
+/* ─────────────────────── Replay after a server restart ─────────────────────── */
+
+/* Sanity: the model does let the adversary replay an M1 after a restart */
+lemma replay_after_restart_possible:
+  exists-trace
+  "Ex S C ts #i #j. AcceptM1(S, C, ts) @ #i & AcceptM1(S, C, ts) @ #j & #i < #j
+     & not (Ex A B #r. RevPSK(A, B) @ #r)
+     & not (Ex A #r. RevMaster(A) @ #r)"
+
+/* Two acceptances of the same M1 never both reach key confirmation:
+ * a replayed M1 yields no session */
+lemma replay_single_session:
+  "All S C ts k1 k2 #i #j #c1 #c2.
+      AcceptM1(S, C, ts) @ #i & Running_S(S, C, k1) @ #i & Commit_S(S, C, k1) @ #c1
+    & AcceptM1(S, C, ts) @ #j & Running_S(S, C, k2) @ #j & Commit_S(S, C, k2) @ #c2
+    ==> #i = #j
+      | (Ex #r. RevPSK(C, S) @ #r & (#r < #c1 | #r < #c2))
+      | (Ex #r. RevMaster(S) @ #r & (#r < #c1 | #r < #c2))"
+
+/* ──────────── Key compromise impersonation (attacks, expected to exist) ──────────── */
+
+/* With a symmetric PSK, the victim's own key is the key of its peer: stealing
+ * a client's PSK lets the adversary pose as the server TO THAT CLIENT, and
+ * stealing it (or the MasterKey) lets it pose as the client to the server.
+ * These exists-trace lemmas are VERIFIED when the attack exists. */
+lemma kci_attack_on_client:
+  exists-trace
+  "Ex C S k #i #r. Commit_C(C, S, k) @ #i & RevPSK(C, S) @ #r & #r < #i
+     & not (Ex #j. Running_S(S, C, k) @ #j)
+     & not (Ex A #m. RevMaster(A) @ #m)
+     & not (Ex #b. KEMBroken() @ #b)"
+
+lemma kci_attack_on_server:
+  exists-trace
+  "Ex S C k #i #r. Commit_S(S, C, k) @ #i & RevMaster(S) @ #r & #r < #i
+     & not (Ex #j. Running_C(C, S, k) @ #j)
+     & not (Ex A B #p. RevPSK(A, B) @ #p)
+     & not (Ex #b. KEMBroken() @ #b)"
+
+/* Session keys are secret if EITHER the PSK (and MasterKey) was not compromised
+ * before the session, OR ML-KEM is unbroken (forward secrecy against later theft). */
+lemma secrecy_client [reuse]:
+  "All C S k #i. SecretC(C, S, k) @ #i & (Ex #kk. K(k) @ #kk) ==>
+      (Ex #r. RevPSK(C, S) @ #r & #r < #i)
+    | (Ex #r. RevMaster(S) @ #r & #r < #i)
+    | ( ((Ex #r. RevPSK(C, S) @ #r) | (Ex #r. RevMaster(S) @ #r))
+        & (Ex #b. KEMBroken() @ #b) )"
+
+lemma secrecy_server:
+  "All S C k #i. SecretS(S, C, k) @ #i & (Ex #kk. K(k) @ #kk) ==>
+      (Ex #r. RevPSK(C, S) @ #r & #r < #i)
+    | (Ex #r. RevMaster(S) @ #r & #r < #i)
+    | ( ((Ex #r. RevPSK(C, S) @ #r) | (Ex #r. RevMaster(S) @ #r))
+        & (Ex #b. KEMBroken() @ #b) )"
+
+/* Post-quantum: with ML-KEM broken but this client's PSK and the MasterKey
+ * never revealed, the keys stay secret (even if t leaks) */
+lemma secrecy_kem_broken_psk_safe:
+  "All C S k #i. SecretC(C, S, k) @ #i & (Ex #kk. K(k) @ #kk) ==>
+      (Ex #r. RevPSK(C, S) @ #r) | (Ex #r. RevMaster(S) @ #r)"
+
+end
