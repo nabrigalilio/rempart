@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0
+/* SPDX-License-Identifier: Apache-2.0
  *
  * qn_tpm.h — Fixed machine identity from the TPM 2.0 (tpm2-tss ESYS, /dev/tpmrm0).
  *

@@ -1,6 +1,6 @@
-/* SPDX-License-Identifier: GPL-2.0
+/* SPDX-License-Identifier: Apache-2.0
  *
- * sender.c — Rempart v3 initiator over UDP.
+ * sender.c — Rempart2 initiator over UDP.
  *
  *   ./sender <address> <port> [-k psk.key] [-v]
  *

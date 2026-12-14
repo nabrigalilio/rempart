@@ -1,15 +1,15 @@
-/* SPDX-License-Identifier: GPL-2.0
+/* SPDX-License-Identifier: Apache-2.0
  *
  * keygen.c — Key generation.
  *
- *   rempart3-keygen master                              print a new MasterKey (64 hex)
- *   rempart3-keygen server-id                           print a new ServerID (32 hex)
- *   rempart3-keygen client <server.conf> <ClientID> [name]
+ *   rempart2-keygen master                              print a new MasterKey (64 hex)
+ *   rempart2-keygen server-id                           print a new ServerID (32 hex)
+ *   rempart2-keygen client <server.conf> <ClientID> [name]
  *                                                       add [Peer] (KeyGen = 1) to server.conf
  *                                                       and print the client PSK (64 hex)
- *   rempart3-keygen rotate <server.conf> <ClientID>     increment KeyGen for ClientID in
+ *   rempart2-keygen rotate <server.conf> <ClientID>     increment KeyGen for ClientID in
  *                                                       server.conf and print the new PSK
- *   rempart3-keygen [file]                              pairwise PSK file (tests, default psk.key)
+ *   rempart2-keygen [file]                              pairwise PSK file (tests, default psk.key)
  *
  * Secrets go to stdout: redirect them to a 0600 file or pipe them, never to a terminal log.
  */
@@ -25,11 +25,11 @@
 static int usage(void)
 {
 	fprintf(stderr,
-	        "usage: rempart3-keygen master\n"
-	        "       rempart3-keygen server-id\n"
-	        "       rempart3-keygen client <server.conf> <ClientID> [name]\n"
-	        "       rempart3-keygen rotate <server.conf> <ClientID>\n"
-	        "       rempart3-keygen [psk-file]          (tests, default %s)\n",
+	        "usage: rempart2-keygen master\n"
+	        "       rempart2-keygen server-id\n"
+	        "       rempart2-keygen client <server.conf> <ClientID> [name]\n"
+	        "       rempart2-keygen rotate <server.conf> <ClientID>\n"
+	        "       rempart2-keygen [psk-file]          (tests, default %s)\n",
 	        QN_DEFAULT_PSK_FILE);
 	return 1;
 }

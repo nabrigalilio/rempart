@@ -1,12 +1,12 @@
-/* SPDX-License-Identifier: GPL-2.0
+/* SPDX-License-Identifier: Apache-2.0
  *
  * enroll.c — Client enrolment.
  *
- *   rempart3-enroll id [--tpm|--host]
+ *   rempart2-enroll id [--tpm|--host]
  *       print the ClientID of this machine (send it to the administrator)
  *         --tpm  : from the TPM endorsement key, never changes  (default if the TPM is usable)
  *         --host : from /etc/machine-id, changes on reinstall   (default otherwise)
- *   rempart3-enroll import <client.conf> <server:port>  < psk
+ *   rempart2-enroll import <client.conf> <server:port>  < psk
  *       read the PSK (64 hex) on stdin and write client.conf (created, mode 0600):
  *         [Interface] PresharedKey = <psk>   [Peer] Endpoint = <server:port>
  *
@@ -27,8 +27,8 @@
 static int usage(void)
 {
 	fprintf(stderr,
-	        "usage: rempart3-enroll id [--tpm|--host]\n"
-	        "       rempart3-enroll import <client.conf> <server:port>  < psk\n");
+	        "usage: rempart2-enroll id [--tpm|--host]\n"
+	        "       rempart2-enroll import <client.conf> <server:port>  < psk\n");
 	return 1;
 }
 

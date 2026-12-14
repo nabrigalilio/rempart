@@ -1,129 +1,150 @@
 # Rempart2 — `Rempart2_NNpsk0_MLKEM1024_ChaChaPoly_SHA384`
 
-**Auteurs :** Nabri Galilio (<nabrigalilio@gmail.com>), [Amine Raji](https://aminrj.com/about/)
+*[Version française](README.fr.md)*
 
-Handshake UDP en 2 messages, authentifié par une PSK propre à chaque client, avec un seul
-ML-KEM-1024 éphémère comme opération asymétrique. ChaCha20-Poly1305, SHA-384, HKDF
-(labels TLS 1.3).
+**Authors:** Nabri Galilio (<nabrigalilio@gmail.com>), [Amine Raji](https://aminrj.com/about/)
 
-- **Une PSK par client**, dérivée côté serveur de `MasterKey`, `ServerID`, `ClientID` et d'un compteur de génération `KeyGen` (révocation individuelle sans changer `MasterKey`, liaison de contexte RFC 9257 / 9258) : le serveur ne stocke aucune PSK.
-- **Protocole indépendant du matériel** : le protocole ne suppose qu'une PSK de 256 bits par paire ; dans l'implémentation, `sender` calcule le `ClientID` au démarrage à partir de la clé d'endossement (EK) du TPM 2.0 ou de `/etc/machine-id` (durcissement optionnel).
-- **Anti-rejeu en mémoire** : horodatage croissant par client et fenêtre de ±30 s (vérifiée avant `ML-KEM.Encaps`) ; aucun fichier d'état.
-- **Bornes AEAD CFRG** : renouvellement après 120 s ou $2^{36}$ messages, rejet après 180 s, $2^{37}$ messages ou $2^{24}$ échecs de déchiffrement (`draft-irtf-cfrg-aead-limits-13`).
-- **Ping automatique et renouvellement de session** réglables, avec affichage coloré des
-  valeurs éphémères de chaque session (empreintes, jamais les secrets).
+Two-message UDP handshake, authenticated by a per-client pre-shared key (PSK), with a single
+ephemeral ML-KEM-1024 as the only asymmetric operation. ChaCha20-Poly1305, SHA-384, HKDF
+(TLS 1.3 labels). Paper: forthcoming on the IACR Cryptology ePrint Archive.
 
-Dépendances : leancrypto (`third_party/leancrypto` ou `/usr/local`) ; tpm2-tss (optionnel,
-détecté par `pkg-config` ; `make TPM=0` construit sans).
+- **One PSK per client**, derived on the server from `MasterKey`, `ServerID`, `ClientID` and a generation counter `KeyGen` (individual revocation without changing `MasterKey`, context binding per RFC 9257 / 9258): the server stores no PSK.
+- **Hardware-independent protocol**: the protocol only assumes a 256-bit PSK per pair; in the implementation, `sender` computes the `ClientID` at start-up from the TPM 2.0 endorsement key (EK) or from `/etc/machine-id` (optional hardening).
+- **In-memory anti-replay**: increasing per-client timestamp and a ±30 s window (checked before `ML-KEM.Encaps`); no state file.
+- **CFRG AEAD limits**: rekey after 120 s or $2^{36}$ messages, reject after 180 s, $2^{37}$ messages or $2^{24}$ decryption failures (`draft-irtf-cfrg-aead-limits-13`).
+- **Automatic ping and session renewal**, configurable, with a coloured display of each session's ephemeral values (fingerprints, never secrets).
 
-## Démarrage rapide (client et serveur sur le même PC)
+## Dependencies
+
+- [leancrypto](https://github.com/smuellerDD/leancrypto) 1.9.1 (tested), installed in
+  `third_party/leancrypto` (preferred if present) or `/usr/local`:
+  ```sh
+  git clone --branch v1.9.1 https://github.com/smuellerDD/leancrypto && cd leancrypto
+  meson setup build --prefix="$PWD/../Rempart/third_party/leancrypto" --buildtype=release
+  meson compile -C build && meson install -C build
+  ```
+- tpm2-tss (optional, detected with `pkg-config`; `make TPM=0` builds without it).
+- OpenSSL 3 only for `make bench` (comparison with TLS 1.3 / DTLS 1.2).
+
+## Quick start (client and server on the same machine)
 
 ```sh
 make && make test
 
 mkdir -p run && cd run && umask 077
 
-# Serveur : MasterKey
-printf '[Interface]\nListenPort = 51830\nMasterKey  = %s\n' "$(../bin/rempart3-keygen master)" > server.conf
+# Server: MasterKey
+printf '[Interface]\nListenPort = 51830\nMasterKey  = %s\n' "$(../bin/rempart2-keygen master)" > server.conf
 
-# Client : ClientID de la machine -> [Peer] dans server.conf -> PSK -> client.conf
-../bin/rempart3-keygen client server.conf "$(../bin/rempart3-enroll id)" alice \
-  | ../bin/rempart3-enroll import client.conf 127.0.0.1:51830
+# Client: machine ClientID -> [Peer] in server.conf -> PSK -> client.conf
+../bin/rempart2-keygen client server.conf "$(../bin/rempart2-enroll id)" alice \
+  | ../bin/rempart2-enroll import client.conf 127.0.0.1:51830
 
 ../bin/server -c server.conf              # terminal 1
-../bin/sender -c client.conf -r 10        # terminal 2 : ping chaque seconde, nouvelle session toutes les 10 s
+../bin/sender -c client.conf -r 10        # terminal 2: ping every second, new session every 10 s
 ```
 
-Le ClientID tiré du TPM demande l'accès à `/dev/tpmrm0` (root ou groupe `tss`) : lancer alors
-`rempart3-enroll id` et `sender` avec `sudo`. Sans cet accès, le ClientID vient de
-`/etc/machine-id` (message affiché).
+A TPM-derived ClientID needs access to `/dev/tpmrm0` (root or group `tss`): run
+`rempart2-enroll id` and `sender` with `sudo` in that case. Without this access, the ClientID
+comes from `/etc/machine-id` (a message is shown).
 
-Entre deux machines : le client envoie son ClientID (public) à l'administrateur, qui lance
-`rempart3-keygen client` et lui transmet la PSK par un canal sûr ; le client lance
-`rempart3-enroll import`.
+Between two machines: the client sends its ClientID (public) to the administrator, who runs
+`rempart2-keygen client` and sends the PSK back over a secure channel; the client runs
+`rempart2-enroll import`.
 
-## Fichiers de configuration (mode 0600 obligatoire)
+## Configuration files (mode 0600 required)
 
 ```ini
 # server.conf                      # client.conf
 [Interface]                        [Interface]
-ListenPort = 51830                 PresharedKey = <64 hex>   # ou MasterKey = <64 hex> (essais)
+ListenPort = 51830                 PresharedKey = <64 hex>   # or MasterKey = <64 hex> (testing)
 MasterKey  = <64 hex>              [Peer]
-ServerID   = <32 hex>  # optionnel Endpoint = 127.0.0.1:51830
+ServerID   = <32 hex>  # optional  Endpoint = 127.0.0.1:51830
 [Peer]
 Name     = alice
 ClientID = <32 hex>
-KeyGen   = 1           # incrémenté par `rempart3-keygen rotate` (révocation individuelle)
+KeyGen   = 1           # incremented by `rempart2-keygen rotate` (individual revocation)
 ```
 
-Avec `MasterKey` dans `client.conf`, la PSK est recalculée au démarrage à partir du ClientID ;
-le client détient alors le secret de tout le serveur : réservé aux essais.
+With `MasterKey` in `client.conf`, the PSK is recomputed at start-up from the ClientID; the
+client then holds the secret of the whole server: for testing only.
 
-## Tailles
+## Sizes
 
-| Message | Logique | Sur le réseau |
+| Message | Logical | On the wire |
 |---|---|---|
-| M1 | 1 621 o | 841 + 840 o |
-| M2 | 1 609 o | 835 + 834 o |
-| Cookie Reply | 53 o | 53 o |
-| Keepalive | — | 29 o |
+| M1 | 1 621 B | 841 + 840 B |
+| M2 | 1 609 B | 835 + 834 B |
+| Cookie Reply | 53 B | 53 B |
+| Keepalive | — | 29 B |
 
-Spécification de M1/M2, identités, configuration et organisation du code :
-`docs/REMPART3_HANDSHAKE.md`.
+## Tests
 
-## Vérification formelle
+```sh
+make test     # 80 unit tests + 20 UDP loopback tests
+make kat      # deterministic KAT vectors, Welch t-test constant-time checks, UDP latency
+make bench    # comparison with WireGuard, TLS 1.3 psk_dhe_ke and DTLS 1.2 (OpenSSL 3)
+```
 
-`formal/rempart3.spthy` modélise M1 / M2 et la confirmation de clé (premier paquet)
-dans le modèle symbolique (Tamarin), adversaire Dolev-Yao pouvant révéler la PSK d'un
-client, la MasterKey d'un serveur, la valeur `t` d'un M1, ou casser ML-KEM.
+## Formal verification
+
+`formal/rempart2.spthy` models M1 / M2 and key confirmation (first packet) in the symbolic
+model (Tamarin), with a Dolev-Yao adversary that can reveal a client's PSK, a server's
+MasterKey, the value `t` of an M1, or break ML-KEM.
 
 ```bash
-formal/prove.sh                                                            # tous les lemmes, un par un (~10 min)
-tamarin-prover --prove=secrecy_client formal/rempart3.spthy +RTS -M6G -RTS # un seul lemme
+formal/prove.sh                                                            # every lemma, one at a time (~20 min)
+tamarin-prover --prove=secrecy_client formal/rempart2.spthy +RTS -M6G -RTS # a single lemma
 ```
 
-Résultat (Tamarin 1.12.0, Maude 3.5.1) : 16 lemmes sur 16 vérifiés dans `formal/rempart3.spthy` (incluant liaison du KEM `mal_ct`/`twin` au sens de Cremers et al. CCS 2024 et Schmieg 2024, rejeu après redémarrage et attaques KCI attendues) + 3 propriétés d'équivalence observationnelle dans `formal/rempart3_privacy.spthy` (`ANON` et `CLOCK` vérifiés, `LINK` falsifié comme documenté).
-Un seul `tamarin-prover --prove` sur toute la théorie dépasse 7 Go : `prove.sh` lance un
-processus par lemme (pic ~5 Go, `secrecy_client` le plus long : ~4 min).
+Result (Tamarin 1.12.0, Maude 3.5.1): 16 of 16 lemmas verified in `formal/rempart2.spthy`
+(including ML-KEM binding via `mal_ct`/`twin` following Cremers et al. CCS 2024 and Schmieg
+2024, replay after restart and expected KCI attacks) + 3 observational-equivalence properties
+in `formal/rempart2_privacy.spthy` (`ANON` and `CLOCK` verified, `LINK` falsified as documented).
+A single `tamarin-prover --prove` over the whole theory needs more than 7 GB: `prove.sh` runs
+one process per lemma (peak ~5 GB).
 
-| Lemme | Propriété |
+| Lemma | Property |
 |---|---|
-| `executable` | une session honnête aboutit des deux côtés |
-| `m1_authentication` | le serveur n'accepte un M1 que s'il vient du client, sauf PSK / MasterKey révélée avant |
-| `leaked_t_useless` | un `t` révélé n'authentifie aucun autre M1 |
-| `auth_client_injective`, `auth_server_injective` | accord injectif sur les clés de session (authentification mutuelle, pas de rejeu) |
-| `master_secret`, `psk_secret`, `dk_secret`, `ss_secret` | lemmes auxiliaires `[reuse]` |
-| `replay_after_restart_possible`, `replay_single_session` | un M1 rejoué après redémarrage ne produit aucune session confirmée |
-| `kci_attack_on_client`, `kci_attack_on_server` | attaques KCI (inhérentes au PSK symétrique, vérifiées comme traces existantes) |
-| `secrecy_client`, `secrecy_server` | clés de session secrètes si PSK / MasterKey non révélées avant la session, ou si ML-KEM tient (confidentialité persistante) |
-| `secrecy_kem_broken_psk_safe` | ML-KEM cassé : clés secrètes tant que PSK et MasterKey ne fuient pas |
+| `executable` | an honest session completes on both sides |
+| `m1_authentication` | the server accepts an M1 only if it comes from the client, unless the PSK / MasterKey was revealed before |
+| `leaked_t_useless` | a revealed `t` authenticates no other M1 |
+| `auth_client_injective`, `auth_server_injective` | injective agreement on session keys (mutual authentication, no replay) |
+| `master_secret`, `psk_secret`, `dk_secret`, `ss_secret` | auxiliary `[reuse]` lemmas |
+| `replay_after_restart_possible`, `replay_single_session` | an M1 replayed after a restart yields no confirmed session |
+| `kci_attack_on_client`, `kci_attack_on_server` | KCI attacks (inherent to symmetric PSKs, verified as existing traces) |
+| `secrecy_client`, `secrecy_server` | session keys secret if PSK / MasterKey not revealed before the session, or if ML-KEM holds (forward secrecy) |
+| `secrecy_kem_broken_psk_safe` | ML-KEM broken: keys secret as long as PSK and MasterKey do not leak |
 
-Limites : fragmentation, cookies / MAC2, limitation de débit et fenêtre anti-rejeu de 30 s non
-modélisés ; horodatage modélisé en clair dans `rempart3.spthy` (masquage prouvé séparément
-dans `rempart3_privacy.spthy`) ; preuve symbolique portant sur le modèle, pas sur le code C.
+Limits: fragmentation, cookies / MAC2, rate limiting and the 30 s anti-replay window are not
+modelled; the timestamp is modelled in clear in `rempart2.spthy` (hiding proven separately in
+`rempart2_privacy.spthy`); the symbolic proof covers the model, not the C code.
 
-## Arborescence
+## Repository layout
 
 ```
 Rempart/
 ├── Makefile, compile_flags.txt
 ├── apps/            server.c, sender.c, keygen.c, enroll.c
 ├── src/
-│   ├── config/      server.conf / client.conf, dérivation des PSK, fichier PSK de test
-│   ├── core/        détenteur de PSK, pairs, sessions, ClientID (TPM / machine-id)
+│   ├── config/      server.conf / client.conf, PSK derivation, test PSK file
+│   ├── core/        PSK holder, peers, sessions, ClientID (TPM / machine-id)
 │   ├── crypto/      primitives (ML-KEM-1024, ChaCha20-Poly1305, SHA-384, HKDF)
-│   ├── network/     sockets UDP
-│   ├── protocol/    handshake, cookie, fragmentation, transport, format filaire
-│   └── util/        utilitaires, affichage des sessions
-├── tests/           test_handshake.c, test_udp.sh
-├── formal/          rempart3.spthy (modèle Tamarin du handshake Rempart2), prove.sh
-├── docs/
-│   ├── REMPART3_HANDSHAKE.md       spécification de l'implémentation (Rempart2)
-│   ├── REMPART_V3_SPECIFICATION.md projet de conception, non implémenté
-│   └── pdf/         Rempart_Protocole.tex / .pdf (version précédente)
-├── refs/            articles, RFC, normes NIST (voir refs/README.md), travaux de Said Toumi
-├── third_party/     leancrypto
-├── run/             (ignoré par git) configurations locales d'essai
-├── build/           (généré) objets, librempart3.a
-└── bin/             (généré) server, sender, rempart3-keygen, rempart3-enroll, test_handshake
+│   ├── network/     UDP sockets
+│   ├── protocol/    handshake, cookie, fragmentation, transport, wire format
+│   └── util/        utilities, session display
+├── tests/           test_handshake.c, test_udp.sh, test_kat_ct.c, bench_protocols.c
+├── formal/          rempart2.spthy, rempart2_privacy.spthy (Tamarin models), prove.sh
+├── third_party/     (git-ignored) locally installed leancrypto
+├── run/             (git-ignored) local test configurations
+├── build/           (generated) objects, librempart2.a
+└── bin/             (generated) server, sender, rempart2-keygen, rempart2-enroll, test_handshake
 ```
+
+## Citation
+
+See [`CITATION.cff`](CITATION.cff).
+
+## License
+
+Apache License 2.0 (`LICENSE`, `NOTICE`). © 2026 Nabri Galilio and Amine Raji.

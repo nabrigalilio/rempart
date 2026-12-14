@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0
+/* SPDX-License-Identifier: Apache-2.0
  *
  * qn_hostkey.h — Machine identity (ClientID), computed at start-up, never stored.
  *

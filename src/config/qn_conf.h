@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0
+/* SPDX-License-Identifier: Apache-2.0
  *
  * qn_conf.h — WireGuard-style configuration files ([Interface] / [Peer]).
  *

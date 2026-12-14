@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0
+/* SPDX-License-Identifier: Apache-2.0
  *
  * qn_fragment.h — Handshake fragments (M1/M2 are always sent as 2 fragments).
  *

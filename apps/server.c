@@ -1,6 +1,6 @@
-/* SPDX-License-Identifier: GPL-2.0
+/* SPDX-License-Identifier: Apache-2.0
  *
- * server.c — Rempart v3 responder over UDP.
+ * server.c — Rempart2 responder over UDP.
  *
  *   ./server <port> [-k psk.key]... [-L] [-v]
  *

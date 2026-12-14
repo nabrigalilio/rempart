@@ -1,6 +1,6 @@
-/* SPDX-License-Identifier: GPL-2.0
+/* SPDX-License-Identifier: Apache-2.0
  *
- * qn_handshake.c — Rempart2 handshake, see docs/REMPART3_HANDSHAKE.md §4-§5.
+ * qn_handshake.c — Rempart2 handshake, see docs/REMPART2_HANDSHAKE.md §4-§5.
  *
  * Transcript and chaining key:
  *   h : h_p -> idx_I -> ek_e -> ts_enc -> tag -> idx_R -> ct -> c_conf

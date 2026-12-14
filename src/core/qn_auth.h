@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0
+/* SPDX-License-Identifier: Apache-2.0
  *
  * qn_auth.h — Holder of the client PSK: HMAC-SHA384(psk, msg) without exposing psk.
  *

@@ -1,10 +1,10 @@
 /*
  * Rempart2 — Rempart2_NNpsk0_MLKEM1024_ChaChaPoly_SHA384
  * Tamarin model of the M1 / M2 handshake and key confirmation,
- * as specified in docs/REMPART3_HANDSHAKE.md (revision 2) and implemented in
+ * as specified in docs/REMPART2_HANDSHAKE.md (revision 2) and implemented in
  * src/protocol/qn_handshake.c, src/core/qn_peer.c, src/config/qn_conf.c.
  *
- *   tamarin-prover --prove formal/rempart3.spthy
+ *   tamarin-prover --prove formal/rempart2.spthy
  *
  * Roles and keys
  *   - A server $S owns a MasterKey ~m and public ServerID $S. A client $C is
@@ -65,7 +65,7 @@ rule Setup_Server:
   --[ SetupServer($S), MasterGen($S, ~m) ]->
     [ !Master($S, ~m) ]
 
-/* rempart3-keygen client: [Peer] ClientID + KeyGen added, psk derived from MasterKey + ServerID */
+/* rempart2-keygen client: [Peer] ClientID + KeyGen added, psk derived from MasterKey + ServerID */
 rule Enrol_Client:
   let psk = el(ext('rp2 master', m), 'client psk', <$S, $C, ~gen>)
   in
@@ -201,7 +201,7 @@ restriction Inequality:
 restriction OneMaster:
   "All S #i #j. SetupServer(S) @ #i & SetupServer(S) @ #j ==> #i = #j"
 
-/* One [Peer] per ClientID (rempart3-keygen refuses a duplicate) */
+/* One [Peer] per ClientID (rempart2-keygen refuses a duplicate) */
 restriction OnePeerPerClient:
   "All C S #i #j. Setup(C, S) @ #i & Setup(C, S) @ #j ==> #i = #j"
 

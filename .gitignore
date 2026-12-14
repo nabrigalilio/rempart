@@ -30,3 +30,6 @@ run/
 
 # Bibliographie locale (conservée sur le PC uniquement)
 refs/
+
+# Documentation et manuscrits locaux (conservés sur le PC uniquement)
+docs/

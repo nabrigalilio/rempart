@@ -1,6 +1,6 @@
-/* SPDX-License-Identifier: GPL-2.0
+/* SPDX-License-Identifier: Apache-2.0
  *
- * qn_crypto.c — leancrypto-backed primitives for Rempart v3.
+ * qn_crypto.c — leancrypto-backed primitives for Rempart2.
  */
 #include "crypto/qn_crypto.h"
 

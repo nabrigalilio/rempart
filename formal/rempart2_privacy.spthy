@@ -1,9 +1,9 @@
 /*
  * Rempart2 — identity and clock hiding of M1 (observational equivalence).
  *
- *   tamarin-prover --diff --prove formal/rempart3_privacy.spthy            # ANON
- *   tamarin-prover --diff --prove -D=CLOCK formal/rempart3_privacy.spthy   # CLOCK
- *   tamarin-prover --diff --prove -D=LINK  formal/rempart3_privacy.spthy   # LINK
+ *   tamarin-prover --diff --prove formal/rempart2_privacy.spthy            # ANON
+ *   tamarin-prover --diff --prove -D=CLOCK formal/rempart2_privacy.spthy   # CLOCK
+ *   tamarin-prover --diff --prove -D=LINK  formal/rempart2_privacy.spthy   # LINK
  *
  * Only M1 (with its MAC1) is modelled: it is the only message carrying a
  * client-specific value (pid) and the timestamp. M2 and the transport carry
@@ -19,7 +19,7 @@
  *           both known to the adversary. Expected VERIFIED: ts_enc hides ts.
  *   LINK  : alice sends reference M1s; the tested M1 comes from alice (left)
  *           or bob (right). Expected FALSIFIED: pid is fixed, so sessions of
- *           one client are linkable (docs/REMPART3_HANDSHAKE.md §9, limit 3).
+ *           one client are linkable (docs/REMPART2_HANDSHAKE.md §9, limit 3).
  *
  * ts_enc = ts XOR ExpandLabel(ck_s, "m1 ts", h2, 8) is modelled as a one-time
  * mask: xm(ts, mask) with unxm(xm(x, k), k) = x.
@@ -63,7 +63,7 @@ rule Send_Tested:
     [ M1(diff(pA, pB), ~idx, ~dk, ~ts) ]
 #endif
 
-/* Construction of M1 (docs/REMPART3_HANDSHAKE.md §4.1) */
+/* Construction of M1 (docs/REMPART2_HANDSHAKE.md §4.1) */
 rule Build_M1:
   let ck0  = h('Rempart2_NNpsk0_MLKEM1024_ChaChaPoly_SHA384')
       h0   = h(<ck0, 'Rempart v2'>)

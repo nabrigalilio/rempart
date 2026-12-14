@@ -1,10 +1,10 @@
-/* SPDX-License-Identifier: GPL-2.0
+/* SPDX-License-Identifier: Apache-2.0
  *
- * qn_wire.h — Rempart v3 wire formats (Rempart_NNpsk0_MLKEM1024_ChaChaPoly_SHA384).
+ * qn_wire.h — Rempart2 wire formats (Rempart2_NNpsk0_MLKEM1024_ChaChaPoly_SHA384).
  *
  * All multi-byte integers are little-endian unless stated otherwise.
  * Formats are serialised field by field (no packed structs): offsets below are
- * the normative layout, see docs/REMPART3_HANDSHAKE.md.
+ * the normative layout, see docs/REMPART2_HANDSHAKE.md.
  */
 #ifndef QN_WIRE_H
 #define QN_WIRE_H

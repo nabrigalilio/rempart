@@ -9,8 +9,8 @@ trap 'kill $SRV 2>/dev/null || true; rm -rf "$TMP"' EXIT
 PORT=${PORT:-51821}
 FAIL=0
 
-$BIN/rempart3-keygen "$TMP/psk.key" >/dev/null
-$BIN/rempart3-keygen "$TMP/other.key" >/dev/null
+$BIN/rempart2-keygen "$TMP/psk.key" >/dev/null
+$BIN/rempart2-keygen "$TMP/other.key" >/dev/null
 
 run_case() {
 	name=$1; shift
@@ -51,23 +51,23 @@ echo "configuration files"
 umask 077
 ID_A=00112233445566778899aabbccddeeff
 ID_B=ffeeddccbbaa99887766554433221100
-MASTER=$($BIN/rempart3-keygen master)
-SERVER_ID=$($BIN/rempart3-keygen server-id)
+MASTER=$($BIN/rempart2-keygen master)
+SERVER_ID=$($BIN/rempart2-keygen server-id)
 cat >"$TMP/server.conf" <<CONF
 [Interface]
 ListenPort = $PORT
 MasterKey  = $MASTER
 ServerID   = $SERVER_ID
 CONF
-PSK_A=$($BIN/rempart3-keygen client "$TMP/server.conf" $ID_A alice 2>/dev/null)
-PSK_B=$($BIN/rempart3-keygen client "$TMP/server.conf" $ID_B 2>/dev/null)
+PSK_A=$($BIN/rempart2-keygen client "$TMP/server.conf" $ID_A alice 2>/dev/null)
+PSK_B=$($BIN/rempart2-keygen client "$TMP/server.conf" $ID_B 2>/dev/null)
 mkconf() {
 	printf '[Interface]\nPresharedKey = %s\n\n[Peer]\nEndpoint = 127.0.0.1:%s\n' "$1" "$PORT" >"$2"
 }
 mkconf "$PSK_A" "$TMP/a.conf"
 mkconf "$PSK_B" "$TMP/b.conf"
 [ "$PSK_A" != "$PSK_B" ] && echo "  ok    one PSK per ClientID" || { echo "  FAIL  same PSK"; FAIL=1; }
-if $BIN/rempart3-keygen client "$TMP/server.conf" $ID_A 2>/dev/null; then
+if $BIN/rempart2-keygen client "$TMP/server.conf" $ID_A 2>/dev/null; then
 	echo "  FAIL  duplicate ClientID accepted"; FAIL=1
 else
 	echo "  ok    duplicate ClientID refused"
@@ -88,7 +88,7 @@ grep -q 'peer alice loaded' "$TMP/srv.err" && echo "  ok    peer Name shown" || 
 kill $SRV; wait $SRV 2>/dev/null || true
 
 # Per-client PSK rotation (KeyGen): revokes alice's old PSK without touching bob
-PSK_A2=$($BIN/rempart3-keygen rotate "$TMP/server.conf" $ID_A 2>/dev/null)
+PSK_A2=$($BIN/rempart2-keygen rotate "$TMP/server.conf" $ID_A 2>/dev/null)
 mkconf "$PSK_A2" "$TMP/a2.conf"
 [ "$PSK_A2" != "$PSK_A" ] && echo "  ok    rotate: new PSK for alice" || { echo "  FAIL  rotate same PSK"; FAIL=1; }
 $BIN/server -c "$TMP/server.conf" -v >"$TMP/srv.out" 2>"$TMP/srv.err" &
@@ -131,9 +131,9 @@ fi
 
 # ClientID computed at start-up: never in client.conf
 echo "ClientID computed at start-up"
-ID_M=$($BIN/rempart3-enroll id 2>/dev/null)
-$BIN/rempart3-keygen client "$TMP/server.conf" "$ID_M" me 2>/dev/null |
-	$BIN/rempart3-enroll import "$TMP/p.conf" "127.0.0.1:$PORT" 2>/dev/null
+ID_M=$($BIN/rempart2-enroll id 2>/dev/null)
+$BIN/rempart2-keygen client "$TMP/server.conf" "$ID_M" me 2>/dev/null |
+	$BIN/rempart2-enroll import "$TMP/p.conf" "127.0.0.1:$PORT" 2>/dev/null
 if grep -q '^PresharedKey = [0-9a-f]\{64\}$' "$TMP/p.conf" && ! grep -qi 'ClientID' "$TMP/p.conf" &&
    [ "$(stat -c %a "$TMP/p.conf")" = 600 ]; then
 	echo "  ok    import: PresharedKey only, no ClientID (0600)"
@@ -142,7 +142,7 @@ else
 fi
 printf '[Interface]\nMasterKey = %s\nServerID = %s\n\n[Peer]\nEndpoint = 127.0.0.1:%s\n' "$MASTER" "$SERVER_ID" "$PORT" >"$TMP/m.conf"
 printf '[Interface]\nMasterKey = %s\n\n[Peer]\nEndpoint = 127.0.0.1:%s\n' \
-	"$($BIN/rempart3-keygen master)" "$PORT" >"$TMP/m2.conf"
+	"$($BIN/rempart2-keygen master)" "$PORT" >"$TMP/m2.conf"
 $BIN/server -c "$TMP/server.conf" -v >"$TMP/srv.out" 2>"$TMP/srv.err" &
 SRV=$!
 sleep 0.3

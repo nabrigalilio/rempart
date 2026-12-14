@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0
+/* SPDX-License-Identifier: Apache-2.0
  *
  * bench_protocols.c — Reproducible micro-benchmark comparing:
  *   1. Rempart2 (ML-KEM-1024 + PSK, leancrypto)

@@ -1,6 +1,6 @@
-# Rempart v3 — Rempart2_NNpsk0_MLKEM1024_ChaChaPoly_SHA384
+# Rempart2 — Rempart2_NNpsk0_MLKEM1024_ChaChaPoly_SHA384
 #
-#   make            build bin/server, bin/sender, bin/rempart3-keygen, bin/test_handshake
+#   make            build bin/server, bin/sender, bin/rempart2-keygen, bin/rempart2-enroll, bin/test_handshake
 #   make test       unit tests + UDP loopback test
 #   make clean
 
@@ -46,9 +46,9 @@ LIB_SRCS = \
 	src/network/qn_udp.c
 
 LIB_OBJS = $(LIB_SRCS:%.c=$(BUILD)/%.o)
-LIB      = $(BUILD)/librempart3.a
+LIB      = $(BUILD)/librempart2.a
 
-PROGS = $(BIN)/server $(BIN)/sender $(BIN)/rempart3-keygen $(BIN)/rempart3-enroll $(BIN)/test_handshake
+PROGS = $(BIN)/server $(BIN)/sender $(BIN)/rempart2-keygen $(BIN)/rempart2-enroll $(BIN)/test_handshake
 
 .PHONY: all test bench kat clean
 
@@ -63,8 +63,8 @@ $(LIB): $(LIB_OBJS)
 
 $(BIN)/server: $(BUILD)/apps/server.o $(LIB)
 $(BIN)/sender: $(BUILD)/apps/sender.o $(LIB)
-$(BIN)/rempart3-keygen: $(BUILD)/apps/keygen.o $(LIB)
-$(BIN)/rempart3-enroll: $(BUILD)/apps/enroll.o $(LIB)
+$(BIN)/rempart2-keygen: $(BUILD)/apps/keygen.o $(LIB)
+$(BIN)/rempart2-enroll: $(BUILD)/apps/enroll.o $(LIB)
 $(BIN)/test_handshake: $(BUILD)/tests/test_handshake.o $(LIB)
 
 $(PROGS):

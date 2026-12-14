@@ -1,0 +1,8 @@
+Rempart2 — Rempart2_NNpsk0_MLKEM1024_ChaChaPoly_SHA384
+Copyright 2026 Nabri Galilio and Amine Raji
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It links against leancrypto (https://github.com/smuellerDD/leancrypto,
+BSD-3-Clause or GPL-2.0) and, optionally, tpm2-tss (BSD-2-Clause).
+These libraries are not included in this repository.

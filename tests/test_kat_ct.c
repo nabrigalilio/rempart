@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0
+/* SPDX-License-Identifier: Apache-2.0
  *
  * test_kat_ct.c —
  *   1. Deterministic Known-Answer Tests (KAT) for Rempart2 key derivation and M1 auth.

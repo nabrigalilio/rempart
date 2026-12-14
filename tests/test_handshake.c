@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0
+/* SPDX-License-Identifier: Apache-2.0
  *
  * test_handshake.c — In-memory tests of the Rempart2 handshake, fragments,
  * cookie and transport (no network).
@@ -147,7 +147,7 @@ static void test_handshake_ok(void)
 
 	/* Transport, both directions */
 	uint8_t pkt[256], out[256];
-	const char *msg = "bonjour Rempart v3";
+	const char *msg = "bonjour Rempart2";
 	size_t pl = qn_transport_seal(&sr, (const uint8_t *)msg, strlen(msg), pkt, sizeof(pkt));
 	CHECK(pl == 0, "responder may not send before confirmation");
 
